@@ -18,6 +18,9 @@ MODEL_URL = "https://huggingface.co/ggerganov/whisper.cpp/resolve/main/" + MODEL
 MODEL_HASH = "ae85e4a935d7a567bd102fe55afc16bb595bdb618e11b2fc7591bc08120411bb"
 ACCURACY_NAME = "ggml-medium-q5_0.bin"
 ACCURACY_URL = "https://huggingface.co/ggerganov/whisper.cpp/resolve/main/" + ACCURACY_NAME
+QR_REV = "720f62bddb7226106071d4728c292cb1df519ceb"
+QR_SHA = "b089855caf16185c61421ea4927c1b213cf9468940d71fa8ab11ef83662dcc84"
+QR_NOTICE_SHA = "40fe014f888288d8fa0a51071c885094d88825791aa45231c0dfda014445fc4c"
 ACCURACY_HASH = "19fea4b380c3a618ec4723c3eef2eb785ffba0d0538cf43f8f235e7b3b34220f"
 WHISPER_NOTICE_HASH = "94f29bbed6a22c35b992c5c6ebf0e7c92f13b836b90f36f461c9cf2f0f1d010d"
 MODEL_NOTICE_HASH = "b5d65a59060e68c4ff940e1eddfa6f94b2d68fdf58ed7f4dd57721c997e35e9d"
@@ -86,13 +89,20 @@ def git(*args):
 def verify_inventory():
     lock = json.loads((ROOT / "dependency-lock.json").read_text(encoding="utf-8"))
     expected = {"whisper.cpp": SHA, "GGML": SHA, "OpenAI Whisper Small Q5_1": MODEL_HASH,
-                "OpenAI Whisper Medium Q5_0": ACCURACY_HASH}
+                "OpenAI Whisper Medium Q5_0": ACCURACY_HASH, "Nayuki QR Code generator": QR_REV}
     if lock["components"] != {name: {"pin": pin, "license": "MIT"} for name, pin in expected.items()}:
         raise RuntimeError("unapproved dependency, license, or version in dependency-lock.json")
     return lock
 
 
+def verify_qr_source():
+    verify_inventory()
+    verify_text_file(ROOT / "qrcodegen.py", QR_SHA)
+    verify_text_file(ROOT / "licenses" / "NAYUKI-QR.txt", QR_NOTICE_SHA)
+
+
 def license_check():
+    verify_qr_source()
     lock = verify_inventory()
     verify_text_file(ROOT / "native" / "CMakeLists.txt", lock["native_recipe_sha256"])
     if any((ROOT / name).exists() for name in
@@ -105,7 +115,7 @@ def license_check():
                 imported.update(n.name.split(".")[0] for n in node.names)
             elif isinstance(node, ast.ImportFrom) and node.module:
                 imported.add(node.module.split(".")[0])
-        if imported - sys.stdlib_module_names - {"setup_engine", "roomcaptions"}:
+        if imported - sys.stdlib_module_names - {"setup_engine", "roomcaptions", "speakers", "lan_reader", "qrcodegen"}:
             raise RuntimeError(f"unreviewed Python dependency in {py.name}")
     if git("rev-parse", "HEAD") != SHA or git("status", "--porcelain", "--untracked-files=all", "--ignored"):
         raise RuntimeError("the engine source must be the exact clean audited checkout")

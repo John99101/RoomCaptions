@@ -43,3 +43,22 @@ abstention, not a correct word. The opt-in mode uses the Fast model for drafts
 and Medium for final lines. Retest both modes using the same German speakers,
 phrases, microphone and room. Keep regional Standard German, non-native
 accents and dialect results separate.
+
+## Steps 2–5: speaker labels, voice profiles, LAN reader, accessibility
+
+- 22 automated tests passed on Linux, including anonymous grouping with
+  synthetic signals, ambiguous-speaker abstention, consent, deletion, manual
+  rename, in-place caption updates, invite expiration, host/reader separation,
+  and the offline QR encoder. Synthetic feature tests are not person matching.
+- Chromium at 390 × 780 with a simulated microphone and deterministic
+  transcript/speaker fixtures verified that a prior caption updates when
+  renamed, size and contrast controls work, enrollment visibly pauses
+  captions, QR is displayed and a simulated mic disconnect clears the
+  captions. The visual warning appeared within 0.1 s in that run.
+- A separate HTTPS reader connection validated a trusted fixture certificate
+  and hostname. Tested the HTTPS handler on isolated loopback, not a physical
+  phone. Correct reader token worked; wrong host/origin and controller token
+  failed. A reader could not write, and a stopped room invalidated the invite.
+- Not verified: simultaneous or fast turn-taking with real voices, a 10-minute
+  four-person room, 90% correct names, a regular Windows mic unplug, or a
+  physical QR scan over a trusted private LAN. Run the README room checklist.

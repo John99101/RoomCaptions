@@ -4,6 +4,7 @@ import struct
 import threading
 import time
 import unittest
+from unittest.mock import patch
 
 from roomcaptions import CHUNK, LocalServer, Room, STALE
 
@@ -77,13 +78,13 @@ class ServerTests(unittest.TestCase):
         for _ in range(3):
             self.assertEqual(self.api("POST", "/api/audio", LOUD, key)[0], 200)
         lines = self.wait_for(lambda: self.api("GET", "/api/status", key=key)[1]["lines"])
-        self.assertEqual(lines, [{"id": 1, "text": "Guten Morgen", "final": False}])
+        self.assertEqual(lines, [{"id": 1, "text": "Guten Morgen", "final": False, "speaker_id": None, "speaker": "Unknown"}])
         for _ in range(3):
             self.api("POST", "/api/audio", QUIET, key)
         def final():
             rows = self.api("GET", "/api/status", key=key)[1]["lines"]
             return rows if rows and rows[0]["final"] else []
-        self.assertEqual(self.wait_for(final), [{"id": 1, "text": "Guten Morgen", "final": True}])
+        self.assertEqual(self.wait_for(final), [{"id": 1, "text": "Guten Morgen", "final": True, "speaker_id": None, "speaker": "Unknown"}])
         self.assertEqual(self.decoder.calls[0], ("de", 3 * 8000))
 
     def test_audio_timeout_invalidates_session(self):
@@ -154,7 +155,7 @@ class ServerTests(unittest.TestCase):
         def final():
             rows = self.api("GET", "/api/status", key=key)[1]["lines"]
             return rows if rows and rows[0]["final"] else []
-        self.assertEqual(self.wait_for(final), [{"id": 1, "text": "Guten Morgen", "final": True}])
+        self.assertEqual(self.wait_for(final), [{"id": 1, "text": "Guten Morgen", "final": True, "speaker_id": None, "speaker": "Unknown"}])
         self.assertTrue(self.accuracy.calls)
         self.assertEqual(self.api("GET", "/api/status", key=key)[1]["mode"], "accuracy")
         self.api("POST", "/api/stop", b"", key)
@@ -168,6 +169,56 @@ class ServerTests(unittest.TestCase):
         self.assertFalse(self.api("GET", "/api/status")[1]["german_accuracy"])
         self.assertEqual(self.api("POST", "/api/start", '{"language":"de","mode":"accuracy"}')[0], 409)
         self.start("de")
+
+    def test_room_invite_has_independent_scope_and_expires(self):
+        from lan_reader import LanConfig
+        self.room.lan = LanConfig("192.168.10.2", 8766, "cert.pem", "key.pem")
+        key = self.start("de")
+        status, invite = self.api("GET", "/api/invite", key=key)
+        self.assertEqual(status, 200)
+        reader = invite["url"].split("#")[1]
+        self.assertNotEqual(reader, key)
+        self.assertIn("<svg", invite["svg"])
+        self.assertEqual(self.api("POST", "/api/audio", LOUD, reader)[0], 409)
+        self.assertEqual(self.room.reader_status(key)["lines"], [])
+        self.assertEqual(self.room.reader_status(reader)["mic"], "starting")
+        self.assertNotIn("profiles", self.room.reader_status(reader))
+        self.clock += STALE + 0.1
+        self.assertIn("not active", self.room.reader_status(reader)["warning"])
+        new_key = self.start()
+        self.assertNotEqual(self.api("GET", "/api/invite", key=new_key)[1]["url"], invite["url"])
+
+    def test_consent_enrollment_pauses_captioning_and_delete_clears_features(self):
+        key = self.start("de")
+        self.api("POST", "/api/audio", LOUD, key)
+        self.assertEqual(self.api("POST", "/api/enroll", b'{"name":"Anna"}', key)[0], 400)
+        self.assertEqual(self.api("POST", "/api/enroll", b'{"name":"Anna","consent":true}', key)[0], 200)
+        with patch.object(self.room.speakers, "embedding", return_value=(1,)*10):
+            for _ in range(8*12):
+                self.assertEqual(self.api("POST", "/api/audio", LOUD, key)[0], 200)
+        state = self.api("GET", "/api/status", key=key)[1]
+        self.assertEqual(state["enrollment"]["status"], "complete")
+        self.assertEqual(state["profiles"], [{"id":"p1","name":"Anna"}])
+        self.assertEqual(state["lines"], [])
+        self.assertFalse(self.room.enroll_audio)
+        self.assertFalse(self.room.enroll_features)
+        self.assertEqual(self.api("POST", "/api/delete-profile", b'{"id":"p1"}', key)[0], 200)
+        self.assertEqual(self.api("GET", "/api/status", key=key)[1]["profiles"], [])
+
+    def test_manual_rename_changes_prior_lines_but_reader_key_cannot_edit(self):
+        from lan_reader import LanConfig
+        self.room.lan = LanConfig("192.168.10.2", 8766, "cert.pem", "key.pem")
+        key = self.start()
+        reader = self.api("GET", "/api/invite", key=key)[1]["url"].split("#")[1]
+        with patch("speakers.embedding", return_value=(1,)*10):
+            for frame in [LOUD]*4 + [QUIET]*3:
+                self.api("POST", "/api/audio", frame, key)
+            self.wait_for(lambda: any(x["final"] for x in self.room.status(key)["lines"]))
+        self.assertEqual(self.room.reader_status(reader)["lines"][0]["speaker"], "Speaker 1")
+        payload = b'{"id":"s1","name":"Anna"}'
+        self.assertEqual(self.api("POST", "/api/rename", payload, reader)[0], 409)
+        self.assertEqual(self.api("POST", "/api/rename", payload, key)[0], 200)
+        self.assertEqual(self.room.reader_status(reader)["lines"][0]["speaker"], "Anna")
 
 
 if __name__ == "__main__":

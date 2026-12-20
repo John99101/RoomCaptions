@@ -1,7 +1,7 @@
 # RoomCaptions
 
-**Step 1: a local laptop microphone and large, live German or English captions.**
-No account, cloud speech service, second device, or audio recordings. Signal
+**Local German and English live captions, experimental speaker labels, and optional phone readers.**
+No account, cloud speech service or audio recordings. One laptop works on its own; optional phones can read over the local network. Signal
 processing runs on the same computer in a dedicated local Whisper process.
 
 ## Linux: portable build
@@ -47,7 +47,8 @@ needed. Setup downloads pinned source and about 190 MB of model weights,
 checks their licenses and integrity, then compiles the CPU decoder.
 **Runtime is offline**. Open **http://127.0.0.1:8765/** on the same laptop.
 If that port is in use, pass `--port 8766` to the server and use that port.
-The server binds only to IPv4 loopback; a phone cannot join this prototype.
+The controller binds only to IPv4 loopback. Phone joining is off by default and
+uses a separate HTTPS reader listener when configured.
 
 Choose **English** or **Deutsch** before starting. Tell everyone that live
 captions will be on, then click **Start room** and allow microphone access.
@@ -99,6 +100,51 @@ combining them. Note missed/wrong words, first readable draft time, and
 stable caption time for each. The app does not save audio; for a room test,
 have each participant repeat the phrase rather than enabling recordings.
 
+## Speakers and optional voice profiles
+
+- A final line gets an anonymous speaker label when the microphone audio
+  supplies consistent acoustic features. Drafts and ambiguous audio show
+  **Unknown**. Click a numbered label to rename it for this room; its earlier
+  lines update too. Grouping uses short audio windows and natural pauses, not
+  independent separation of overlapping voices.
+- Ask participants before enabling the microphone. Each person who wants a
+  voice profile must enter their own name and explicitly consent. In
+  **Speaker labels and voice profiles**, click **Enroll my voice**, then
+  read aloud or speak normally for about 30 seconds; others should stay quiet.
+  The app aims for 24 seconds of usable single-speaker audio, pauses captions
+  during enrollment and saves no recording.
+- A suggested profile is always labelled **Maybe**. The experimental acoustic
+  method uses original signal-processing code, not a pretrained speaker model.
+  It can split one person into multiple labels, mix similar voices, or abstain.
+  Only use manual names when a person can confirm who spoke.
+- **Delete profile** removes its voice vector and clears past automatic
+  name suggestions. Manual labels are separate. Ending the room discards
+  all profiles, names, labels and captions.
+
+## Join on a phone over trusted HTTPS
+
+By default RoomCaptions stays on the laptop. For phone readers, have your
+network administrator provide a certificate chain and matching private key
+for the laptop's **private IPv4 address**. The certificate needs that address
+as an IP Subject Alternative Name, and the phone must trust the chain.
+Do not bypass certificate warnings, commit the key, or port-forward this port.
+
+Example (replace the address and PEM paths):
+
+```powershell
+python roomcaptions.py --lan-host 192.168.1.23 --lan-port 8766 --lan-cert "C:\certs\room-chain.pem" --lan-key "C:\certs\room-key.pem"
+```
+
+Add `--german-accuracy` if you also want the larger German model. If the
+host firewall blocks the reader, allow only the chosen HTTPS port from the
+trusted private LAN. **Start and control the room at**
+`http://127.0.0.1:8765/` **on the laptop**. Start the microphone, expand
+**Invite a reader on the local network**, and show the QR code. Phones on the
+same private network scan the QR code to open the read-only caption page.
+Reader links do not grant microphone or enrollment controls, and expire
+automatically when the host ends the room or the mic drops. Share a link
+only with intended readers.
+
 ## Your room test
 
 1. Test in both languages on the intended laptop and mic. Start with one
@@ -107,14 +153,18 @@ have each participant repeat the phrase rather than enabling recordings.
 2. Compare time from spoken onset to first draft versus stable text.
    This prototype does not guarantee a one-second response on a laptop.
 3. Scroll back during speech, adjust size/theme, and return to live.
-4. Unplug the mic or stop the local server. Confirm the warning appears
-   within **3 seconds**. End the room and check no lines remain.
-5. Record hardware, language, noise conditions, timings and incorrect text.
+4. Seat four people around the table for ten minutes. Compare labels with
+   an observer's reference for non-overlapping lines; separately count
+   incorrect names, unknowns, and speaker-label delays. Include one person
+   who never enrolled. The 90% accuracy target is not yet verified.
+5. Join on a phone, then unplug the mic or stop the local server. Confirm
+   the visible warning appears within **3 seconds**. End the room and
+   confirm the invite stops working and no lines or profiles remain.
+6. Record hardware, language, noise conditions, timings and incorrect text.
    Do not commit any conversation audio or transcripts.
 
-No named/numbered speakers, enrollment, QR joining, or export yet.
-The Small model, single-mic acoustics and conservative confidence heuristic
-are not a substitute for in-room accuracy testing.
+No captions export is implemented. Speaker labels and automatic names are
+experimental; use in-room testing rather than relying on them as identities.
 
 ## Development checks
 

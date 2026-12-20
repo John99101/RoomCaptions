@@ -12,22 +12,22 @@
 </head>
 <body>
   <header class="mast">
-    <div><p class="eyebrow">On this device only</p><h1>RoomCaptions</h1></div>
+    <div><p id="subtitle" class="eyebrow">Local room</p><h1>RoomCaptions</h1></div>
     <p id="mic-status" class="pill" role="status">Mic off</p>
   </header>
   <main>
     <section class="controls" aria-label="Caption controls">
-      <label>Language
+      <label data-controller>Language
         <select id="language"><option value="en">English</option><option value="de">Deutsch</option></select>
       </label>
-      <label id="mode-control" hidden>German mode
+      <label data-controller id="mode-control" hidden>German mode
         <select id="mode" aria-describedby="mode-hint"><option value="fast">Fast</option><option value="accuracy">Accuracy</option></select>
       </label>
       <label>Text size
         <select id="size"><option value="medium">Large</option><option value="large">Extra large</option><option value="xlarge">Largest</option></select>
       </label>
       <button id="theme" type="button">Light mode</button>
-      <button id="toggle" type="button" class="primary">Start room</button>
+      <button data-controller id="toggle" type="button" class="primary">Start room</button>
     </section>
     <p id="mode-hint" class="note" hidden>Accuracy uses Fast for drafts and a larger local model for final lines. Final text may take longer. Choose before starting the room.</p>
     <p id="alert" role="alert" hidden></p>
@@ -38,7 +38,38 @@
       </div>
       <button id="live" type="button" hidden>Back to live</button>
     </section>
-    <p class="note">Keep this window open. The microphone is used only while the room is live. Ending the room clears the captions. Step 1 does not identify speakers.</p>
+    <section id="room-tools" aria-label="Room tools" hidden>
+      <details>
+        <summary>Speaker labels and voice profiles</summary>
+        <p>Click a speaker label on a final caption to rename it. Uncertain speech stays Unknown.</p>
+        <p id="consent-text">Voice profiles are optional. Captions pause during enrollment. Ask everyone else to stay quiet; speak naturally for about 30 seconds. RoomCaptions processes the voice locally and retains only a voice fingerprint and name until deletion or the room ends. No recording is saved. Enroll only your own voice.</p>
+        <form id="enroll-form" aria-describedby="consent-text">
+          <label>Your name <input id="enroll-name" maxlength="40" required autocomplete="off"></label>
+          <label><input id="enroll-consent" type="checkbox" required> I consent to creating a temporary profile of my voice.</label>
+          <button type="submit">Enroll my voice</button>
+        </form>
+        <p id="enrollment" role="status"></p>
+        <button id="cancel-enrollment" type="button" hidden>Cancel enrollment</button>
+        <ul id="profiles" aria-label="Voice profiles in this room"></ul>
+      </details>
+      <details id="invite-tools" hidden>
+        <summary>Invite a reader on the local network</summary>
+        <p>Readers can see captions but cannot control the microphone. Share this invite only with people in the room.</p>
+        <button id="invite" type="button">Show QR code and link</button>
+        <div id="invite-data" hidden><img id="invite-qr" width="240" height="240" alt="QR code for the read-only caption link"><p><a id="invite-url">Open read-only captions</a></p><button id="invite-copy" type="button">Copy invite link</button></div>
+      </details>
+      <p id="tool-status" role="status"></p>
+    </section>
+    <p class="note" id="privacy-note">Tell everyone before starting the microphone. Keep this window open. Ending the room clears captions and voice profiles.</p>
+    <dialog id="rename-dialog" aria-labelledby="rename-title">
+      <h2 id="rename-title">Rename speaker</h2>
+      <form id="rename-form">
+        <label>Speaker name <input id="rename-name" maxlength="40" required autocomplete="off"></label>
+        <button type="submit">Save name</button>
+        <button id="rename-cancel" type="button">Cancel</button>
+        <p id="rename-error" role="alert"></p>
+      </form>
+    </dialog>
   </main>
 </body>
 </html>

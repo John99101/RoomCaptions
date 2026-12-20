@@ -2,3 +2,5 @@
 /licenses/*.txt text eol=lf
 /run-linux.sh text eol=lf
 /web/*.png -text
+
+/qrcodegen.py text eol=lf

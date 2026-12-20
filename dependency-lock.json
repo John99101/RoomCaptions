@@ -15,6 +15,10 @@
     "OpenAI Whisper Medium Q5_0": {
       "pin": "19fea4b380c3a618ec4723c3eef2eb785ffba0d0538cf43f8f235e7b3b34220f",
       "license": "MIT"
+    },
+    "Nayuki QR Code generator": {
+      "pin": "720f62bddb7226106071d4728c292cb1df519ceb",
+      "license": "MIT"
     }
   },
   "native_recipe_sha256": "5aab071d750b94b2c704c8b9e0795acfa823212e3c61b37dd25e690fab59333b"

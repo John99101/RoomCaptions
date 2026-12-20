@@ -5,9 +5,123 @@ let room = null, stream, audio, source, mic, wake, starting = false, epoch = 0;
 let frames = [], sending = false, following = true, lastFrame = 0;
 const rendered = new Map();
 let accuracyAvailable = false;
+const reader = location.pathname === "/read";
+let readerKey = reader ? location.hash.slice(1) : null;
+if (reader && location.hash) history.replaceState(null, "", "/read");
+if (reader) {
+  document.querySelectorAll("[data-controller]").forEach(el => { el.hidden = true; });
+  $("subtitle").textContent = "Local network · reader";
+  $("privacy-note").textContent = "Read-only. This page does not use your microphone.";
+  $("empty").textContent = "Waiting for live captions.";
+  status("Connecting");
+  if (location.protocol !== "https:" || !/^[A-Za-z0-9_-]{16,128}$/.test(readerKey)) {
+    readerKey = null;
+    status("Not connected");
+    warning("A valid HTTPS room invite is required. Ask the host for a new link.");
+  }
+}
+let qrObject = null, renameId = null, profileSnapshot = "", enrollmentRecording = false;
+const post = (path, body) => api(path, {method:"POST", body:body ? JSON.stringify(body) : undefined});
+
+function colorFor(id) {
+  let n = 0;
+  for (const c of String(id ?? "")) n = (Math.imul(n, 31) + c.codePointAt(0)) >>> 0;
+  return String(n % 6);
+}
+
+function clearInvite() {
+  if (qrObject) URL.revokeObjectURL(qrObject);
+  qrObject = null;
+  $("invite-qr").removeAttribute("src");
+  $("invite-url").removeAttribute("href");
+  $("invite-data").hidden = true;
+}
+
+function renderTools(current) {
+  $("room-tools").hidden = false;
+  $("invite-tools").hidden = current.lan !== true;
+  if (current.lan !== true) clearInvite();
+  const e = current.enrollment;
+  enrollmentRecording = e?.status === "recording";
+  const enrollmentText = enrollmentRecording
+    ? `Enrolling voice. Captions paused. ${Math.floor(e.seconds)} of ${e.target} seconds. ${e.message || "Speak normally near the microphone."}`
+    : (e?.message || "");
+  if ($("enrollment").textContent !== enrollmentText) $("enrollment").textContent = enrollmentText;
+  $("enroll-form").hidden = enrollmentRecording;
+  $("cancel-enrollment").hidden = !enrollmentRecording;
+  const profiles = current.profiles || [];
+  const snapshot = JSON.stringify(profiles);
+  if (snapshot === profileSnapshot) return;
+  profileSnapshot = snapshot;
+  $("profiles").replaceChildren();
+  for (const profile of profiles) {
+    const row = document.createElement("li"), remove = document.createElement("button");
+    remove.type = "button";
+    remove.textContent = "Delete profile";
+    remove.setAttribute("aria-label", `Delete voice profile for ${profile.name}`);
+    remove.addEventListener("click", async () => {
+      try { await post("delete-profile", {id:profile.id}); $("tool-status").textContent = "Voice profile deleted."; }
+      catch (err) { $("tool-status").textContent = err.message; }
+    });
+    row.append(document.createTextNode(profile.name + " "), remove);
+    $("profiles").append(row);
+  }
+}
+
+$("enroll-form").addEventListener("submit", async event => {
+  event.preventDefault();
+  if (!room || enrollmentRecording || !$("enroll-consent").checked) return;
+  const name = $("enroll-name").value.trim();
+  if (!name) return;
+  const owner = room;
+  $("enroll-consent").checked = false;
+  try {
+    await post("enroll", {name,consent:true});
+    if (room === owner) $("enroll-name").value = "";
+  } catch (err) { if (room === owner) $("tool-status").textContent = err.message; }
+});
+$("cancel-enrollment").addEventListener("click", async () => {
+  try { await post("cancel-enrollment"); } catch (err) { $("tool-status").textContent = err.message; }
+});
+$("invite").addEventListener("click", async () => {
+  const owner = room;
+  if (!owner) return;
+  try {
+    const data = await api("invite");
+    if (room !== owner) return;
+    const url = new URL(data.url);
+    if (url.protocol !== "https:" || url.pathname !== "/read" || url.username || url.password ||
+        url.search || !/^#[A-Za-z0-9_-]{16,128}$/.test(url.hash)) throw new Error("The room returned an invalid reader invite.");
+    clearInvite();
+    qrObject = URL.createObjectURL(new Blob([data.svg], {type:"image/svg+xml"}));
+    $("invite-qr").src = qrObject;
+    $("invite-url").href = url.href;
+    $("invite-data").hidden = false;
+  } catch (err) { if (room === owner) $("tool-status").textContent = err.message; }
+});
+$("invite-copy").addEventListener("click", async () => {
+  try {
+    await navigator.clipboard.writeText($("invite-url").href);
+    $("tool-status").textContent = "Invite link copied.";
+  } catch { $("tool-status").textContent = "Copy the link using your browser's link menu."; }
+});
+$("rename-cancel").addEventListener("click", () => $("rename-dialog").close());
+$("rename-dialog").addEventListener("close", () => {
+  renameId = null;
+  $("rename-name").value = "";
+  $("rename-error").textContent = "";
+});
+$("rename-form").addEventListener("submit", async event => {
+  event.preventDefault();
+  const name = $("rename-name").value.trim();
+  if (!room || renameId == null || !name) return;
+  try { await post("rename", {id:renameId,name}); $("rename-dialog").close(); }
+  catch (err) { $("rename-error").textContent = err.message; }
+});
+
 
 function updateModeControls() {
-  const available = accuracyAvailable && $("language").value === "de";
+  const available = !reader && accuracyAvailable && $("language").value === "de";
   $("mode-control").hidden = !available;
   $("mode-hint").hidden = !available;
   if (!available) $("mode").value = "fast";
@@ -20,18 +134,18 @@ async function api(path, {method = "GET", body, key = room, keepalive = false} =
   if (key) headers["X-Room-Session"] = key;
   const response = await fetch("/api/" + path, {method, headers, body, keepalive,
     cache:"no-store", signal:AbortSignal.timeout(1400)});
-  const data = await response.json();
-  if (!response.ok) throw new Error(data.error || data.warning || "The room is no longer live.");
+  const data = await response.json().catch(() => ({}));
+  if (!response.ok) throw Object.assign(new Error(data.error || data.warning || "The room is no longer live."), {status:response.status});
   return data;
 }
 
 function status(text, live = false) {
-  $("mic-status").textContent = text;
+  if ($("mic-status").textContent !== text) $("mic-status").textContent = text;
   $("mic-status").dataset.live = live ? "yes" : "no";
 }
 
 function warning(text) {
-  $("alert").textContent = text;
+  if ($("alert").textContent !== text) $("alert").textContent = text;
   $("alert").hidden = !text;
 }
 
@@ -44,10 +158,35 @@ function render(captions) {
     let row = rendered.get(line.id);
     if (!row) {
       row = document.createElement("li");
+      const speaker = document.createElement(reader ? "span" : "button");
+      speaker.className = "caption-speaker";
+      if (!reader) {
+        speaker.type = "button";
+        speaker.addEventListener("click", () => {
+          if (!room || row.speakerId == null || !$("rename-dialog").showModal) return;
+          renameId = row.speakerId;
+          $("rename-name").value = speaker.textContent;
+          $("rename-dialog").showModal();
+          $("rename-name").select();
+        });
+      }
+      row.append(speaker, document.createElement("span"));
       lines.append(row);
       rendered.set(line.id, row);
     }
-    if (row.textContent !== line.text) row.textContent = line.text;
+    const [speaker, content] = row.children;
+    row.speakerId = line.speaker_id ?? null;
+    speaker.hidden = !line.final;
+    if (line.final) {
+      const label = line.speaker || "Unknown";
+      if (speaker.textContent !== label) speaker.textContent = label;
+      if (!reader) {
+        speaker.disabled = row.speakerId == null;
+        speaker.setAttribute("aria-label", row.speakerId == null ? label : `Rename ${label}`);
+      }
+      speaker.dataset.color = row.speakerId != null ? colorFor(row.speakerId) : "unknown";
+    }
+    if (content.textContent !== line.text) content.textContent = line.text;
     row.dataset.draft = line.final ? "no" : "yes";
   }
   $("empty").hidden = captions.length !== 0;
@@ -55,11 +194,11 @@ function render(captions) {
 }
 
 async function wakeScreen() {
-  if (!room || document.hidden || !navigator.wakeLock || (wake && !wake.released)) return;
-  const owner = room;
+  if (!(room || readerKey) || document.hidden || !navigator.wakeLock || (wake && !wake.released)) return;
+  const owner = room || readerKey;
   try {
     const lock = await navigator.wakeLock.request("screen");
-    if (room === owner) wake = lock;
+    if ((room || readerKey) === owner) wake = lock;
     else await lock.release();
   } catch { /* browser can decline a wake lock */ }
 }
@@ -85,6 +224,14 @@ function end(message = "") {
   toggle.textContent = "Start room";
   status(message ? "Mic off · interrupted" : "Mic off");
   warning(message);
+  clearInvite();
+  $("room-tools").hidden = true;
+  $("tool-status").textContent = "";
+  profileSnapshot = "";
+  $("profiles").replaceChildren();
+  $("enroll-form").reset();
+  enrollmentRecording = false;
+  if ($("rename-dialog").open) $("rename-dialog").close();
   render([]);
   $("empty").textContent = "When everyone is ready, start the room. Captions will appear here as people speak.";
 }
@@ -192,7 +339,14 @@ $("size").addEventListener("change", e => {
   lines.dataset.size = e.target.value;
   if (following) viewport.scrollTop = viewport.scrollHeight;
 });
-window.addEventListener("pagehide", () => end());
+window.addEventListener("pagehide", () => {
+  if (reader) {
+    readerKey = null;
+    if (wake) void wake.release().catch(() => {});
+    render([]);
+    status("Not connected");
+  } else end();
+});
 setInterval(() => {
   if (!room) return;
   const active = stream?.getAudioTracks().some(track => track.readyState === "live" && !track.muted);
@@ -202,6 +356,31 @@ setInterval(() => {
 }, 150);
 
 async function poll() {
+  if (reader) {
+    const key = readerKey;
+    if (key) {
+      try {
+        const current = await api("status", {key});
+        if (readerKey !== key) return;
+        const live = current.mic === "live" && !current.warning;
+        status(live ? "Live captions" : current.mic === "starting" ? "Waiting for microphone" : current.mic === "paused" ? "Captions paused for enrollment" : "Not live", live);
+        warning(current.warning || (current.mic === "off" ? "The room is not live." : ""));
+        render(live ? current.lines || [] : []);
+        if (live) { $("empty").textContent = "Waiting for speech."; void wakeScreen(); }
+      } catch (err) {
+        if (readerKey !== key) return;
+        render([]);
+        status("Not connected");
+        if ([401,403,404,410].includes(err.status)) {
+          readerKey = null;
+          if (wake) void wake.release().catch(() => {});
+          warning("This reader invite ended. Ask the host for a new link.");
+        } else warning("Connection lost. Trying to reconnect to the room.");
+      }
+    }
+    if (readerKey) setTimeout(poll, 350);
+    return;
+  }
   const owner = room;
   if (owner) {
     try {
@@ -209,8 +388,10 @@ async function poll() {
       if (room === owner) {
         if (current.warning || current.mic === "off") end(current.warning || "The room stopped.");
         else {
-          status(current.mic === "live" ? "Live captions are on" : "Starting microphone", current.mic === "live");
-          render(current.lines);
+          const enrolling = current.enrollment?.status === "recording";
+          status(enrolling ? "Voice enrollment · captions paused" : current.mic === "live" ? "Live captions are on" : "Starting microphone", current.mic === "live" && !enrolling);
+          render(current.lines || []);
+          renderTools(current);
         }
       }
     } catch { if (room === owner) end("Connection to the caption server lost. Start again to resume."); }
@@ -218,7 +399,7 @@ async function poll() {
   setTimeout(poll, 180);
 }
 void poll();
-void api("status", {key:null}).then(current => {
+if (!reader) void api("status", {key:null}).then(current => {
   accuracyAvailable = current.german_accuracy === true;
   updateModeControls();
 }).catch(() => {});

@@ -15,7 +15,8 @@ from setup_engine import EXE, SEAL, license_check, verify_engine
 PORTABLE = [
     "README.md", "TESTING.md", "THIRD_PARTY_LICENSES.md", "LICENSE",
     "dependency-lock.json", "roomcaptions.py", "setup_engine.py", "run-linux.sh",
-    "licenses/GGML-WHISPER-CPP.txt", "licenses/OPENAI-WHISPER.txt",
+    "licenses/GGML-WHISPER-CPP.txt", "licenses/OPENAI-WHISPER.txt", "licenses/NAYUKI-QR.txt",
+    "speakers.py", "lan_reader.py", "qrcodegen.py",
     "web/index.html", "web/app.css", "web/app.js", "web/mic.js", "web/sw.js",
     "web/manifest.webmanifest", "web/icon.svg", "web/icon-192.png", "web/icon-512.png",
 ]
