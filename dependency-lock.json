@@ -1,0 +1,17 @@
+{
+  "components": {
+    "whisper.cpp": {
+      "pin": "86c40c3bd6fc86f1187fb751d111b49e0fc18e84",
+      "license": "MIT"
+    },
+    "GGML": {
+      "pin": "86c40c3bd6fc86f1187fb751d111b49e0fc18e84",
+      "license": "MIT"
+    },
+    "OpenAI Whisper Small Q5_1": {
+      "pin": "ae85e4a935d7a567bd102fe55afc16bb595bdb618e11b2fc7591bc08120411bb",
+      "license": "MIT"
+    }
+  },
+  "native_recipe_sha256": "5aab071d750b94b2c704c8b9e0795acfa823212e3c61b37dd25e690fab59333b"
+}

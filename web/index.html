@@ -1,0 +1,40 @@
+<!doctype html>
+<html lang="en" data-theme="dark">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta name="theme-color" content="#111724">
+  <title>RoomCaptions · Live captions</title>
+  <link rel="manifest" href="/manifest.webmanifest">
+  <link rel="icon" href="/icon.svg" type="image/svg+xml">
+  <link rel="stylesheet" href="/app.css">
+  <script src="/app.js" defer></script>
+</head>
+<body>
+  <header class="mast">
+    <div><p class="eyebrow">On this device only</p><h1>RoomCaptions</h1></div>
+    <p id="mic-status" class="pill" role="status">Mic off</p>
+  </header>
+  <main>
+    <section class="controls" aria-label="Caption controls">
+      <label>Language
+        <select id="language"><option value="en">English</option><option value="de">Deutsch</option></select>
+      </label>
+      <label>Text size
+        <select id="size"><option value="medium">Large</option><option value="large">Extra large</option><option value="xlarge">Largest</option></select>
+      </label>
+      <button id="theme" type="button">Light mode</button>
+      <button id="toggle" type="button" class="primary">Start room</button>
+    </section>
+    <p id="alert" role="alert" hidden></p>
+    <section class="stage" aria-label="Live caption viewer">
+      <div id="viewport" tabindex="0" aria-label="Captions, scroll to read earlier lines">
+        <p id="empty">When everyone is ready, start the room. Captions will appear here as people speak.</p>
+        <ol id="lines" data-size="medium" lang="en" aria-label="Caption lines"></ol>
+      </div>
+      <button id="live" type="button" hidden>Back to live</button>
+    </section>
+    <p class="note">Keep this window open. The microphone is used only while the room is live. Ending the room clears the captions. Step 1 does not identify speakers.</p>
+  </main>
+</body>
+</html>

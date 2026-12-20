@@ -1,0 +1,26 @@
+# Step 1 verification
+
+Verified locally on Linux x86-64 on an AMD EPYC 9V74 cloud host using four
+decoder threads. These were synthetic offline fixtures, not a room test.
+Chromium and synthetic speech generators were development-only; they aren't
+parts of the shipped application. No audio fixtures are committed.
+
+| Check | Result |
+|---|---|
+| Fresh CPU-only decoder build and MIT allowlist/source/weights check | Passed. Dynamic linkage showed only OS/C/C++ runtime libraries. |
+| Six HTTP/lifecycle unit tests | Passed: drafts update in place, session timeout, session cleanup, one mic, local request checks, quiet input and visible decoder failure. |
+| Real-time synthetic English through local HTTP + native model | First draft ~1.5 s after the start of the fixture feed; final line ~7.3 s (5.8 s fixture including 1 s of padding). The expected sentence was transcribed. |
+| Real-time synthetic German through local HTTP + native model | First draft ~1.5 s after the start of the fixture feed; final line ~7.8 s (5.4 s fixture including 1 s of padding). The library and Monday statements came through; the short greeting contained a wrong word in the final output. |
+| Headless Chromium, logged-out, fake mic fed from each WAV | The complete page → browser audio → local HTTP → Whisper → page path showed English and German drafts. First visible line ~1.3 s after the browser displayed “Live captions are on” in both runs. First visible line may be a partial result. |
+| Microphone stopped | Browser warning appeared ~0.23 s after programmatically stopping the capture track; the server's missing-frame watchdog independently reported a drop in ~2.2 s. |
+| Reader controls and network | In a narrow viewport the font-size selector and light mode changed the UI. Ending/interruption cleared the lines. Browser requests during the smoke test stayed on the loopback origin. |
+
+The initial Base checkpoint dropped most of the synthetic German sentence.
+The pinned multilingual Small checkpoint kept substantially more of it, at a
+higher compute cost. Neither model warrants a one-second promise, and
+`[unclear]` is a heuristic, not a guarantee against wrong guesses.
+
+Not verified: a physical mic unplug, install-to-desktop, Windows build or
+permissions, or a four-person conversation. The speaker accuracy target
+doesn't apply to Step 1 because it does not assign speaker labels. Use
+the in-room checklist in [README.md](README.md) before any next step.

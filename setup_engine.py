@@ -1,0 +1,128 @@
+"""Fetch the pinned MIT-only decoder inputs, verify, then build locally."""
+import argparse
+import ast
+import hashlib
+import json
+import os
+from pathlib import Path
+import shutil
+import subprocess
+import sys
+import urllib.request
+
+ROOT = Path(__file__).resolve().parent
+REPO = "https://github.com/ggml-org/whisper.cpp.git"
+SHA = "86c40c3bd6fc86f1187fb751d111b49e0fc18e84"
+MODEL_NAME = "ggml-small-q5_1.bin"
+MODEL_URL = "https://huggingface.co/ggerganov/whisper.cpp/resolve/main/" + MODEL_NAME
+MODEL_HASH = "ae85e4a935d7a567bd102fe55afc16bb595bdb618e11b2fc7591bc08120411bb"
+WHISPER_NOTICE_HASH = "94f29bbed6a22c35b992c5c6ebf0e7c92f13b836b90f36f461c9cf2f0f1d010d"
+MODEL_NOTICE_HASH = "b5d65a59060e68c4ff940e1eddfa6f94b2d68fdf58ed7f4dd57721c997e35e9d"
+VENDOR = ROOT / "vendor" / "whisper.cpp"
+MODEL = ROOT / "models" / MODEL_NAME
+EXE = ROOT / "build" / "bin" / ("roomcaptions-decoder.exe" if os.name == "nt" else "roomcaptions-decoder")
+SEAL = ROOT / "build" / "engine-seal.json"
+
+
+def digest(path):
+    with path.open("rb") as f:
+        return hashlib.file_digest(f, "sha256").hexdigest()
+
+
+def verify_file(path, expected):
+    if not path.is_file() or digest(path) != expected:
+        raise RuntimeError(f"unverified or missing file: {path.name}")
+
+
+def git(*args):
+    return subprocess.check_output(["git", "-C", str(VENDOR), *args], text=True).strip()
+
+
+def license_check():
+    lock = json.loads((ROOT / "dependency-lock.json").read_text(encoding="utf-8"))
+    expected = {"whisper.cpp": SHA, "GGML": SHA, "OpenAI Whisper Small Q5_1": MODEL_HASH}
+    if lock["components"] != {name: {"pin": pin, "license": "MIT"} for name, pin in expected.items()}:
+        raise RuntimeError("unapproved dependency, license, or version in dependency-lock.json")
+    verify_file(ROOT / "native" / "CMakeLists.txt", lock["native_recipe_sha256"])
+    if any((ROOT / name).exists() for name in
+           ("package.json", "package-lock.json", "requirements.txt", "pyproject.toml", "Pipfile")):
+        raise RuntimeError("unexpected external package manifest; review licenses first")
+    for py in ROOT.glob("*.py"):
+        imported = set()
+        for node in ast.walk(ast.parse(py.read_text(encoding="utf-8"))):
+            if isinstance(node, ast.Import):
+                imported.update(n.name.split(".")[0] for n in node.names)
+            elif isinstance(node, ast.ImportFrom) and node.module:
+                imported.add(node.module.split(".")[0])
+        if imported - sys.stdlib_module_names - {"setup_engine", "roomcaptions"}:
+            raise RuntimeError(f"unreviewed Python dependency in {py.name}")
+    if git("rev-parse", "HEAD") != SHA or git("status", "--porcelain", "--untracked-files=all", "--ignored"):
+        raise RuntimeError("the engine source must be the exact clean audited checkout")
+    verify_file(VENDOR / "LICENSE", WHISPER_NOTICE_HASH)
+    verify_file(ROOT / "licenses" / "OPENAI-WHISPER.txt", MODEL_NOTICE_HASH)
+    verify_file(MODEL, MODEL_HASH)
+
+
+def verify_engine():
+    if not SEAL.is_file():
+        raise RuntimeError("local decoder has not been built")
+    seal = json.loads(SEAL.read_text(encoding="utf-8"))
+    if seal["source"] != SHA or seal["model"] != MODEL_HASH:
+        raise RuntimeError("local decoder pin mismatch")
+    verify_file(EXE, seal["binary"])
+    verify_file(MODEL, MODEL_HASH)
+    return EXE, MODEL
+
+
+def download_model():
+    MODEL.parent.mkdir(parents=True, exist_ok=True)
+    if MODEL.exists():
+        verify_file(MODEL, MODEL_HASH)
+        return
+    temp = MODEL.with_suffix(".download")
+    try:
+        with urllib.request.urlopen(MODEL_URL, timeout=30) as response, temp.open("wb") as file:
+            shutil.copyfileobj(response, file)
+        verify_file(temp, MODEL_HASH)
+        temp.replace(MODEL)
+    finally:
+        temp.unlink(missing_ok=True)
+
+
+def setup(cmake):
+    if not VENDOR.exists():
+        VENDOR.mkdir(parents=True)
+        subprocess.run(["git", "init", str(VENDOR)], check=True)
+    try:
+        git("rev-parse", "--verify", "HEAD")
+    except subprocess.CalledProcessError:
+        subprocess.run(["git", "-C", str(VENDOR), "fetch", "--depth=1", REPO, SHA], check=True)
+        subprocess.run(["git", "-C", str(VENDOR), "checkout", "--detach", "FETCH_HEAD"], check=True)
+    download_model()
+    license_check()
+    with_recipe = ROOT / "native"
+    build = ROOT / "build"
+    SEAL.unlink(missing_ok=True)
+    # A fresh configure prevents cached feature and linker flags from being reused.
+    subprocess.run([cmake, "--fresh", "-S", str(with_recipe), "-B", str(build),
+                    "-DCMAKE_BUILD_TYPE=Release"], check=True)
+    subprocess.run([cmake, "--build", str(build), "--config", "Release", "--parallel",
+                    str(min(4, os.cpu_count() or 1)), "--target", "roomcaptions-decoder"], check=True)
+    SEAL.write_text(json.dumps({"source": SHA, "model": MODEL_HASH, "binary": digest(EXE)}),
+                    encoding="utf-8")
+    print("Approved MIT components verified; local decoder built.")
+
+
+if __name__ == "__main__":
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("--check", action="store_true", help="verify the inputs without building")
+    parser.add_argument("--cmake", default="cmake")
+    args = parser.parse_args()
+    try:
+        if args.check:
+            license_check()
+            print("MIT-only component check passed.")
+        else:
+            setup(args.cmake)
+    except (OSError, RuntimeError, subprocess.CalledProcessError, ValueError, KeyError) as error:
+        parser.exit(1, f"RoomCaptions setup failed: {error}\n")
