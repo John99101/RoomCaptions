@@ -65,8 +65,10 @@ class Decoder:
 
 
 class Room:
-    def __init__(self, decoder, clock=time.monotonic):
+    def __init__(self, decoder, clock=time.monotonic, accuracy_decoder=None):
         self.decoder, self.clock = decoder, clock
+        self.accuracy_decoder = accuracy_decoder
+        self.mode = "fast"
         self.condition = threading.Condition()
         self.jobs = deque()
         self.token, self.fault, self.lang = None, None, "en"
@@ -95,15 +97,19 @@ class Room:
 
     def _status(self):
         return dict(mic=("live" if self.received else "starting") if self.token else "off",
-                    warning=self.fault, lines=list(self.lines.values()))
+                    warning=self.fault, lines=list(self.lines.values()),
+                    mode=self.mode, german_accuracy=self.accuracy_decoder is not None)
 
-    def start(self, lang):
+    def start(self, lang, mode="fast"):
         with self.condition:
             self._expire()
+            if mode not in ("fast", "accuracy") or (mode == "accuracy" and
+                    (lang != "de" or self.accuracy_decoder is None)):
+                return None
             if self.token or self.closed:
                 return None
             self._clear()
-            self.fault, self.lang = None, lang
+            self.fault, self.lang, self.mode = None, lang, mode
             self.token, self.started = secrets.token_urlsafe(24), self.clock()
             return self.token
 
@@ -120,7 +126,8 @@ class Room:
             self._expire()
             if token and token == self.token:
                 return self._status()
-            return dict(mic="off", warning=self.fault, lines=[])
+            return dict(mic="off", warning=self.fault, lines=[],
+                        german_accuracy=self.accuracy_decoder is not None)
 
     def push(self, token, frame):
         voiced = sum(sample * sample for (sample,) in struct.iter_unpack("<h", frame)) > CHUNK * 85**2
@@ -140,13 +147,14 @@ class Room:
             self.quiet = 0 if voiced else self.quiet + 1
             n = len(self.frames)
             final = self.quiet >= 3 or n >= 32
-            if final or (n >= 3 and n % 2 == 1):
+            draft = n == 3 or (n > 3 and (n - 3) % (6 if self.mode == "accuracy" else 2) == 0)
+            if final or draft:
                 self.jobs = deque(j for j in self.jobs if j[1] != self.serial)
                 if len(self.jobs) >= MAX_WINDOWS:
                     self._clear()
                     self.fault = "Captioning could not keep up. Try again on a faster computer."
                     return False
-                self.jobs.append((token, self.serial, self.lang, b"".join(self.frames), final))
+                self.jobs.append((token, self.serial, self.lang, b"".join(self.frames), final, self.mode))
                 self.condition.notify()
             if final:
                 self.frames.clear()
@@ -162,10 +170,11 @@ class Room:
                     continue
                 if self.closed:
                     return
-                token, serial, lang, data, final = self.jobs.popleft()
+                token, serial, lang, data, final, mode = self.jobs.popleft()
             failed = False
             try:
-                text = self.decoder.decode(lang, data)
+                decoder = self.accuracy_decoder if mode == "accuracy" and final else self.decoder
+                text = decoder.decode(lang, data)
             except Exception:
                 failed, text = True, ""
             with self.condition:
@@ -189,6 +198,8 @@ class Room:
             self._clear()
             self.condition.notify_all()
         self.decoder.close()
+        if self.accuracy_decoder is not None:
+            self.accuracy_decoder.close()
 
 
 class LocalServer(ThreadingHTTPServer):
@@ -259,15 +270,22 @@ class Handler(BaseHTTPRequestHandler):
             n = int(raw)
         except ValueError:
             n = -1
-        if self.path == "/api/start" and 2 <= n <= 24:
+        if self.path == "/api/start" and 2 <= n <= 80:
             try:
-                lang = json.loads(self.rfile.read(n))["language"]
+                payload = json.loads(self.rfile.read(n))
+                lang, mode = payload["language"], payload.get("mode", "fast")
             except (ValueError, KeyError, TypeError):
-                lang = None
+                lang, mode = None, None
             if lang not in ("de", "en"):
                 self.reply({"error": "Choose German or English."}, 400)
                 return
-            token = room.start(lang)
+            if mode not in ("fast", "accuracy") or (mode == "accuracy" and lang != "de"):
+                self.reply({"error": "German Accuracy is available only in German."}, 400)
+                return
+            if mode == "accuracy" and room.accuracy_decoder is None:
+                self.reply({"error": "German Accuracy is not enabled on this computer."}, 409)
+                return
+            token = room.start(lang, mode)
             self.reply({"token": token} if token else
                        {"error": "Room is already in use or the decoder needs restarting."},
                        200 if token else 409)
@@ -286,12 +304,23 @@ def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--port", type=int, default=8765)
     parser.add_argument("--threads", type=int, default=min(4, os.cpu_count() or 1))
+    parser.add_argument("--german-accuracy", action="store_true", help="enable optional German Accuracy mode")
     args = parser.parse_args()
-    from setup_engine import verify_engine
+    from setup_engine import verify_accuracy_model, verify_engine
+    fast = accuracy = None
     try:
         engine, model = verify_engine()
-        room = Room(Decoder(engine, model, args.threads))
+        accuracy_model = verify_accuracy_model() if args.german_accuracy else None
+        fast = Decoder(engine, model, args.threads)
+        accuracy = Decoder(engine, accuracy_model, args.threads) if accuracy_model else None
+        room = Room(fast, accuracy_decoder=accuracy)
     except (OSError, RuntimeError, ValueError, KeyError, queue.Empty) as exc:
+        if fast is not None:
+            fast.close()
+        if accuracy is not None:
+            accuracy.close()
+        if args.german_accuracy:
+            print("For German Accuracy run setup_engine.py --download-german-accuracy first.", flush=True)
         parser.exit(1, f"RoomCaptions could not start: {exc or 'engine load timed out'}.\n"
                        "Run setup_engine.py before starting the server.\n")
     try:

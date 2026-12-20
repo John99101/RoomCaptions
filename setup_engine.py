@@ -16,10 +16,14 @@ SHA = "86c40c3bd6fc86f1187fb751d111b49e0fc18e84"
 MODEL_NAME = "ggml-small-q5_1.bin"
 MODEL_URL = "https://huggingface.co/ggerganov/whisper.cpp/resolve/main/" + MODEL_NAME
 MODEL_HASH = "ae85e4a935d7a567bd102fe55afc16bb595bdb618e11b2fc7591bc08120411bb"
+ACCURACY_NAME = "ggml-medium-q5_0.bin"
+ACCURACY_URL = "https://huggingface.co/ggerganov/whisper.cpp/resolve/main/" + ACCURACY_NAME
+ACCURACY_HASH = "19fea4b380c3a618ec4723c3eef2eb785ffba0d0538cf43f8f235e7b3b34220f"
 WHISPER_NOTICE_HASH = "94f29bbed6a22c35b992c5c6ebf0e7c92f13b836b90f36f461c9cf2f0f1d010d"
 MODEL_NOTICE_HASH = "b5d65a59060e68c4ff940e1eddfa6f94b2d68fdf58ed7f4dd57721c997e35e9d"
 VENDOR = ROOT / "vendor" / "whisper.cpp"
 MODEL = ROOT / "models" / MODEL_NAME
+ACCURACY_MODEL = ROOT / "models" / ACCURACY_NAME
 EXE = ROOT / "build" / "bin" / ("roomcaptions-decoder.exe" if os.name == "nt" else "roomcaptions-decoder")
 SEAL = ROOT / "build" / "engine-seal.json"
 
@@ -79,11 +83,17 @@ def git(*args):
     return subprocess.check_output([require_git(), "-C", str(VENDOR), *args], text=True).strip()
 
 
-def license_check():
+def verify_inventory():
     lock = json.loads((ROOT / "dependency-lock.json").read_text(encoding="utf-8"))
-    expected = {"whisper.cpp": SHA, "GGML": SHA, "OpenAI Whisper Small Q5_1": MODEL_HASH}
+    expected = {"whisper.cpp": SHA, "GGML": SHA, "OpenAI Whisper Small Q5_1": MODEL_HASH,
+                "OpenAI Whisper Medium Q5_0": ACCURACY_HASH}
     if lock["components"] != {name: {"pin": pin, "license": "MIT"} for name, pin in expected.items()}:
         raise RuntimeError("unapproved dependency, license, or version in dependency-lock.json")
+    return lock
+
+
+def license_check():
+    lock = verify_inventory()
     verify_text_file(ROOT / "native" / "CMakeLists.txt", lock["native_recipe_sha256"])
     if any((ROOT / name).exists() for name in
            ("package.json", "package-lock.json", "requirements.txt", "pyproject.toml", "Pipfile")):
@@ -102,6 +112,8 @@ def license_check():
     verify_text_file(VENDOR / "LICENSE", WHISPER_NOTICE_HASH)
     verify_text_file(ROOT / "licenses" / "OPENAI-WHISPER.txt", MODEL_NOTICE_HASH)
     verify_file(MODEL, MODEL_HASH)
+    if ACCURACY_MODEL.exists():
+        verify_file(ACCURACY_MODEL, ACCURACY_HASH)
 
 
 def verify_decoder():
@@ -119,17 +131,24 @@ def verify_engine():
     return EXE, MODEL
 
 
-def download_model():
-    MODEL.parent.mkdir(parents=True, exist_ok=True)
-    if MODEL.exists():
-        verify_file(MODEL, MODEL_HASH)
+def verify_accuracy_model():
+    verify_inventory()
+    verify_text_file(ROOT / "licenses" / "OPENAI-WHISPER.txt", MODEL_NOTICE_HASH)
+    verify_file(ACCURACY_MODEL, ACCURACY_HASH)
+    return ACCURACY_MODEL
+
+
+def download_model(path=MODEL, url=MODEL_URL, expected=MODEL_HASH):
+    path.parent.mkdir(parents=True, exist_ok=True)
+    if path.exists():
+        verify_file(path, expected)
         return
-    temp = MODEL.with_suffix(".download")
+    temp = path.with_suffix(".download")
     try:
-        with urllib.request.urlopen(MODEL_URL, timeout=30) as response, temp.open("wb") as file:
+        with urllib.request.urlopen(url, timeout=30) as response, temp.open("wb") as file:
             shutil.copyfileobj(response, file)
-        verify_file(temp, MODEL_HASH)
-        temp.replace(MODEL)
+        verify_file(temp, expected)
+        temp.replace(path)
     finally:
         temp.unlink(missing_ok=True)
 
@@ -166,6 +185,8 @@ if __name__ == "__main__":
     mode.add_argument("--check", action="store_true", help="verify the inputs without building")
     mode.add_argument("--download-model", action="store_true",
                       help="prepare the verified model for a prebuilt portable package")
+    mode.add_argument("--download-german-accuracy", action="store_true",
+                      help="download and verify the optional German Accuracy model")
     parser.add_argument("--cmake", default="cmake")
     args = parser.parse_args()
     try:
@@ -177,6 +198,15 @@ if __name__ == "__main__":
             if not MODEL.exists():
                 print(f"Downloading pinned Whisper model (~190 MB) to {MODEL.parent} ...", flush=True)
             download_model()
+        elif args.download_german_accuracy:
+            verify_decoder()
+            verify_inventory()
+            verify_text_file(ROOT / "licenses" / "OPENAI-WHISPER.txt", MODEL_NOTICE_HASH)
+            if not ACCURACY_MODEL.exists():
+                print("Downloading optional Whisper Medium model (~539 MB) ...", flush=True)
+            download_model(ACCURACY_MODEL, ACCURACY_URL, ACCURACY_HASH)
+            verify_accuracy_model()
+            print("German Accuracy model verified. Start with: python roomcaptions.py --german-accuracy")
         else:
             setup(args.cmake)
     except (OSError, RuntimeError, subprocess.CalledProcessError, ValueError, KeyError) as error:

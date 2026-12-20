@@ -24,3 +24,22 @@ Not verified: a physical mic unplug, install-to-desktop, Windows build or
 permissions, or a four-person conversation. The speaker accuracy target
 doesn't apply to Step 1 because it does not assign speaker labels. Use
 the in-room checklist in [README.md](README.md) before any next step.
+
+## Optional German Accuracy mode
+
+Compared the same three synthetic Standard German clips on the Linux x86-64
+host with four decoder threads. The timing below is **decoder time for a
+complete clip**, not speech-to-screen timing, and does not generalize to
+regional accents or dialect speakers.
+
+| Model | Word edits (33 reference words) | Observed time per clip |
+|---|---:|---:|
+| Small Q5_1 (Fast) | 10 | 0.9–1.4 s |
+| Medium Q5_0 (Accuracy) | 0 | 3.5–4.8 s |
+| Large v3 Turbo Q5_0 (evaluated, not shipped) | 11, including an abstention | 3.9–6.0 s |
+
+Punctuation and capitalization were ignored. `[unclear]` was scored as an
+abstention, not a correct word. The opt-in mode uses the Fast model for drafts
+and Medium for final lines. Retest both modes using the same German speakers,
+phrases, microphone and room. Keep regional Standard German, non-native
+accents and dialect results separate.

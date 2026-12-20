@@ -70,6 +70,35 @@ fresh [x64 Native Tools Command Prompt](https://learn.microsoft.com/en-us/cpp/bu
 with the Visual Studio **Desktop development with C++** workload installed
 before running setup. The source ZIP contains source, not a prebuilt decoder.
 
+## Optional German Accuracy mode
+
+**Fast** remains the default. To compare it with a larger local model, stop
+the server, then run from the updated source folder:
+
+```sh
+python setup_engine.py --download-german-accuracy
+python roomcaptions.py --german-accuracy
+```
+
+This downloads ~539 MB once and verifies the pinned MIT Whisper Large v3
+Turbo weights. It reuses the already built decoder; no recompilation is needed
+for an existing Step 1 build. The optional server keeps both models loaded
+to allow switching between rooms, so expect higher memory use. Accuracy uses Fast drafts and rechecks the final
+line with Medium. Final captions can take longer. No audio
+or captions are sent off-device.
+
+Refresh the page, choose **Deutsch**, then choose **Fast** or **Accuracy**
+before starting a room. End the room before changing modes. English always
+uses Fast. On a slower laptop, Accuracy may lag; start the server without
+the flag to run Fast only. A larger model is not a guarantee of correct
+dialect or mixed-language transcription.
+
+Compare the same short phrases at the same mic distance. Test regional
+Standard German, non-native accents, and dialect separately rather than
+combining them. Note missed/wrong words, first readable draft time, and
+stable caption time for each. The app does not save audio; for a room test,
+have each participant repeat the phrase rather than enabling recordings.
+
 ## Your room test
 
 1. Test in both languages on the intended laptop and mic. Start with one

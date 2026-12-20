@@ -4,6 +4,16 @@ const viewport = $("viewport"), lines = $("lines"), toggle = $("toggle");
 let room = null, stream, audio, source, mic, wake, starting = false, epoch = 0;
 let frames = [], sending = false, following = true, lastFrame = 0;
 const rendered = new Map();
+let accuracyAvailable = false;
+
+function updateModeControls() {
+  const available = accuracyAvailable && $("language").value === "de";
+  $("mode-control").hidden = !available;
+  $("mode-hint").hidden = !available;
+  if (!available) $("mode").value = "fast";
+}
+$("language").addEventListener("change", updateModeControls);
+
 
 async function api(path, {method = "GET", body, key = room, keepalive = false} = {}) {
   const headers = {"X-RoomCaptions": "1"};
@@ -71,6 +81,7 @@ function end(message = "") {
   following = true;
   $("live").hidden = true;
   $("language").disabled = false;
+  $("mode").disabled = false;
   toggle.textContent = "Start room";
   status(message ? "Mic off · interrupted" : "Mic off");
   warning(message);
@@ -96,8 +107,10 @@ async function start() {
   starting = true;
   const run = ++epoch;
   const lang = $("language").value;
+  const mode = lang === "de" && accuracyAvailable ? $("mode").value : "fast";
   warning("");
   $("language").disabled = true;
+  $("mode").disabled = true;
   toggle.textContent = "Cancel";
   status("Waiting for microphone");
   try {
@@ -116,7 +129,7 @@ async function start() {
     await mine.audioWorklet.addModule("/mic.js");
     if (run !== epoch) return;
     if (mine.sampleRate < 16000) throw new Error("The audio device sample rate is too low.");
-    const {token} = await api("start", {method:"POST", body:JSON.stringify({language:lang})});
+    const {token} = await api("start", {method:"POST", body:JSON.stringify({language:lang, mode})});
     if (run !== epoch) {
       void api("stop", {method:"POST", key:token}).catch(() => {});
       return;
@@ -205,4 +218,8 @@ async function poll() {
   setTimeout(poll, 180);
 }
 void poll();
+void api("status", {key:null}).then(current => {
+  accuracyAvailable = current.german_accuracy === true;
+  updateModeControls();
+}).catch(() => {});
 if ("serviceWorker" in navigator) navigator.serviceWorker.register("/sw.js").catch(() => {});

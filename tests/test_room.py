@@ -30,7 +30,8 @@ class ServerTests(unittest.TestCase):
     def setUp(self):
         self.clock = 10
         self.decoder = FakeDecoder()
-        self.room = Room(self.decoder, lambda: self.clock)
+        self.accuracy = FakeDecoder()
+        self.room = Room(self.decoder, lambda: self.clock, accuracy_decoder=self.accuracy)
         self.server = LocalServer(0, self.room)
         self.thread = threading.Thread(target=self.server.serve_forever)
         self.thread.start()
@@ -136,6 +137,37 @@ class ServerTests(unittest.TestCase):
         warning = self.wait_for(lambda: self.api("GET", "/api/status", key=key)[1]["warning"])
         self.assertIn("engine unavailable", warning.lower())
         self.assertEqual(self.api("POST", "/api/start", '{"language":"en"}')[0], 409)
+
+    def test_accuracy_mode_uses_fast_draft_and_optional_final_decoder(self):
+        self.assertTrue(self.api("GET", "/api/status")[1]["german_accuracy"])
+        status, result = self.api("POST", "/api/start", '{"language":"de","mode":"accuracy"}')
+        self.assertEqual(status, 200)
+        key = result["token"]
+        for _ in range(3):
+            self.api("POST", "/api/audio", LOUD, key)
+        current = self.wait_for(lambda: self.api("GET", "/api/status", key=key)[1]["lines"])
+        self.assertEqual(current[0]["text"], "Guten Morgen")
+        self.assertTrue(self.decoder.calls)
+        self.assertFalse(self.accuracy.calls)
+        for _ in range(3):
+            self.api("POST", "/api/audio", QUIET, key)
+        def final():
+            rows = self.api("GET", "/api/status", key=key)[1]["lines"]
+            return rows if rows and rows[0]["final"] else []
+        self.assertEqual(self.wait_for(final), [{"id": 1, "text": "Guten Morgen", "final": True}])
+        self.assertTrue(self.accuracy.calls)
+        self.assertEqual(self.api("GET", "/api/status", key=key)[1]["mode"], "accuracy")
+        self.api("POST", "/api/stop", b"", key)
+        fast = self.start("de")
+        self.assertEqual(self.api("GET", "/api/status", key=fast)[1]["mode"], "fast")
+
+    def test_accuracy_is_not_implicit_or_available_for_english(self):
+        bad = '{"language":"en","mode":"accuracy"}'
+        self.assertEqual(self.api("POST", "/api/start", bad)[0], 400)
+        self.room.accuracy_decoder = None
+        self.assertFalse(self.api("GET", "/api/status")[1]["german_accuracy"])
+        self.assertEqual(self.api("POST", "/api/start", '{"language":"de","mode":"accuracy"}')[0], 409)
+        self.start("de")
 
 
 if __name__ == "__main__":

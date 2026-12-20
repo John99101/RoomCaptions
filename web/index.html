@@ -20,12 +20,16 @@
       <label>Language
         <select id="language"><option value="en">English</option><option value="de">Deutsch</option></select>
       </label>
+      <label id="mode-control" hidden>German mode
+        <select id="mode" aria-describedby="mode-hint"><option value="fast">Fast</option><option value="accuracy">Accuracy</option></select>
+      </label>
       <label>Text size
         <select id="size"><option value="medium">Large</option><option value="large">Extra large</option><option value="xlarge">Largest</option></select>
       </label>
       <button id="theme" type="button">Light mode</button>
       <button id="toggle" type="button" class="primary">Start room</button>
     </section>
+    <p id="mode-hint" class="note" hidden>Accuracy uses Fast for drafts and a larger local model for final lines. Final text may take longer. Choose before starting the room.</p>
     <p id="alert" role="alert" hidden></p>
     <section class="stage" aria-label="Live caption viewer">
       <div id="viewport" tabindex="0" aria-label="Captions, scroll to read earlier lines">
