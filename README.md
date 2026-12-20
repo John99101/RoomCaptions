@@ -4,7 +4,29 @@
 No account, cloud speech service, second device, or audio recordings. Signal
 processing runs on the same computer in a dedicated local Whisper process.
 
-## Run on your laptop
+## Linux: portable build
+
+Extract the Linux x86-64 `tar.gz` into a writable folder and run:
+
+```sh
+cd RoomCaptions-Linux-x86_64
+./run-linux.sh
+```
+
+No compiler, Git, installer or admin rights are needed. You need Python 3.11+,
+a current Chrome/Chromium browser, an AVX2-capable x86-64 CPU and the system
+runtime versions listed in the archive's `LINUX-BUILD.txt`. The first run
+downloads the pinned ~190 MB model; after that, captions work offline.
+Open **http://127.0.0.1:8765/** when the server is ready. This is not a
+Linux ARM build. If the binary does not match your distribution, build
+from source on that machine.
+
+To reproduce the archive on x86-64 Linux, follow the source build below,
+then run `python3 packaging/package-linux.py RoomCaptions-Linux-x86_64.tar.gz`.
+The packager verifies the decoder and model hashes and checks that the
+binary only links to approved OS and language runtimes.
+
+## Build from source on your laptop
 
 You need Git, a recent Chromium browser (Chrome or Edge), **Python 3.11+**,
 **CMake 3.24+**, and a C++ compiler. On Windows, use Visual Studio 2022 Build

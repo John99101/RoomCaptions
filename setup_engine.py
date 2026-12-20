@@ -63,13 +63,17 @@ def license_check():
     verify_file(MODEL, MODEL_HASH)
 
 
-def verify_engine():
+def verify_decoder():
     if not SEAL.is_file():
         raise RuntimeError("local decoder has not been built")
     seal = json.loads(SEAL.read_text(encoding="utf-8"))
     if seal["source"] != SHA or seal["model"] != MODEL_HASH:
         raise RuntimeError("local decoder pin mismatch")
     verify_file(EXE, seal["binary"])
+
+
+def verify_engine():
+    verify_decoder()
     verify_file(MODEL, MODEL_HASH)
     return EXE, MODEL
 
@@ -115,13 +119,21 @@ def setup(cmake):
 
 if __name__ == "__main__":
     parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument("--check", action="store_true", help="verify the inputs without building")
+    mode = parser.add_mutually_exclusive_group()
+    mode.add_argument("--check", action="store_true", help="verify the inputs without building")
+    mode.add_argument("--download-model", action="store_true",
+                      help="prepare the verified model for a prebuilt portable package")
     parser.add_argument("--cmake", default="cmake")
     args = parser.parse_args()
     try:
         if args.check:
             license_check()
             print("MIT-only component check passed.")
+        elif args.download_model:
+            verify_decoder()
+            if not MODEL.exists():
+                print(f"Downloading pinned Whisper model (~190 MB) to {MODEL.parent} ...", flush=True)
+            download_model()
         else:
             setup(args.cmake)
     except (OSError, RuntimeError, subprocess.CalledProcessError, ValueError, KeyError) as error:
