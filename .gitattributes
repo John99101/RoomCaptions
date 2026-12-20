@@ -1,0 +1,4 @@
+/native/CMakeLists.txt text eol=lf
+/licenses/*.txt text eol=lf
+/run-linux.sh text eol=lf
+/web/*.png -text

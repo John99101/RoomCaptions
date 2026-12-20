@@ -29,9 +29,26 @@ def digest(path):
         return hashlib.file_digest(f, "sha256").hexdigest()
 
 
+def file_error(path):
+    try:
+        display = path.relative_to(ROOT).as_posix()
+    except ValueError:
+        display = path.name
+    return RuntimeError(f"unverified or missing file: {display}")
+
+
 def verify_file(path, expected):
     if not path.is_file() or digest(path) != expected:
-        raise RuntimeError(f"unverified or missing file: {path.name}")
+        raise file_error(path)
+
+
+def verify_text_file(path, expected):
+    """Allow Git's CRLF checkout conversion for known text inputs only."""
+    if not path.is_file():
+        raise file_error(path)
+    normalized = path.read_bytes().replace(b"\r\n", b"\n")
+    if hashlib.sha256(normalized).hexdigest() != expected:
+        raise file_error(path)
 
 
 def git(*args):
@@ -43,7 +60,7 @@ def license_check():
     expected = {"whisper.cpp": SHA, "GGML": SHA, "OpenAI Whisper Small Q5_1": MODEL_HASH}
     if lock["components"] != {name: {"pin": pin, "license": "MIT"} for name, pin in expected.items()}:
         raise RuntimeError("unapproved dependency, license, or version in dependency-lock.json")
-    verify_file(ROOT / "native" / "CMakeLists.txt", lock["native_recipe_sha256"])
+    verify_text_file(ROOT / "native" / "CMakeLists.txt", lock["native_recipe_sha256"])
     if any((ROOT / name).exists() for name in
            ("package.json", "package-lock.json", "requirements.txt", "pyproject.toml", "Pipfile")):
         raise RuntimeError("unexpected external package manifest; review licenses first")
@@ -58,8 +75,8 @@ def license_check():
             raise RuntimeError(f"unreviewed Python dependency in {py.name}")
     if git("rev-parse", "HEAD") != SHA or git("status", "--porcelain", "--untracked-files=all", "--ignored"):
         raise RuntimeError("the engine source must be the exact clean audited checkout")
-    verify_file(VENDOR / "LICENSE", WHISPER_NOTICE_HASH)
-    verify_file(ROOT / "licenses" / "OPENAI-WHISPER.txt", MODEL_NOTICE_HASH)
+    verify_text_file(VENDOR / "LICENSE", WHISPER_NOTICE_HASH)
+    verify_text_file(ROOT / "licenses" / "OPENAI-WHISPER.txt", MODEL_NOTICE_HASH)
     verify_file(MODEL, MODEL_HASH)
 
 
