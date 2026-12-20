@@ -61,6 +61,15 @@ installation from its menu; it still needs the local server running.
 shows a visual warning. Keep the page in the foreground while testing;
 browsers can suspend capture or deny screen wake lock.
 
+### Windows: if setup cannot find a build tool
+
+Run `git --version` and `cmake --version` in the same terminal. If CMake
+is missing, install [CMake 3.24+](https://cmake.org/download/) and enable the
+PATH option, or pass its full location to `setup_engine.py --cmake`. Open a
+fresh [x64 Native Tools Command Prompt](https://learn.microsoft.com/en-us/cpp/build/building-on-the-command-line/)
+with the Visual Studio **Desktop development with C++** workload installed
+before running setup. The source ZIP contains source, not a prebuilt decoder.
+
 ## Your room test
 
 1. Test in both languages on the intended laptop and mic. Start with one

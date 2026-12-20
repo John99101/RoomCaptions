@@ -51,8 +51,32 @@ def verify_text_file(path, expected):
         raise file_error(path)
 
 
+def require_git():
+    executable = shutil.which("git")
+    if executable:
+        return executable
+    raise RuntimeError("Git was not found on PATH. Install Git, then open a new terminal.")
+
+
+def find_cmake(requested):
+    executable = shutil.which(requested)
+    if executable:
+        return executable
+    if requested == "cmake" and sys.platform == "win32":
+        program_files = os.environ.get("ProgramFiles")
+        if program_files:
+            standalone = Path(program_files) / "CMake" / "bin" / "cmake.exe"
+            if standalone.is_file():
+                return str(standalone)
+    raise RuntimeError(
+        f"CMake executable not found: {requested}. Install CMake 3.24+ and add it "
+        "to PATH, or pass its full path with --cmake. On Windows, run from "
+        "the x64 Native Tools Command Prompt for Visual Studio."
+    )
+
+
 def git(*args):
-    return subprocess.check_output(["git", "-C", str(VENDOR), *args], text=True).strip()
+    return subprocess.check_output([require_git(), "-C", str(VENDOR), *args], text=True).strip()
 
 
 def license_check():
@@ -111,14 +135,16 @@ def download_model():
 
 
 def setup(cmake):
+    git_executable = require_git()
+    cmake = find_cmake(cmake)
     if not VENDOR.exists():
         VENDOR.mkdir(parents=True)
-        subprocess.run(["git", "init", str(VENDOR)], check=True)
+        subprocess.run([git_executable, "init", str(VENDOR)], check=True)
     try:
         git("rev-parse", "--verify", "HEAD")
     except subprocess.CalledProcessError:
-        subprocess.run(["git", "-C", str(VENDOR), "fetch", "--depth=1", REPO, SHA], check=True)
-        subprocess.run(["git", "-C", str(VENDOR), "checkout", "--detach", "FETCH_HEAD"], check=True)
+        subprocess.run([git_executable, "-C", str(VENDOR), "fetch", "--depth=1", REPO, SHA], check=True)
+        subprocess.run([git_executable, "-C", str(VENDOR), "checkout", "--detach", "FETCH_HEAD"], check=True)
     download_model()
     license_check()
     with_recipe = ROOT / "native"

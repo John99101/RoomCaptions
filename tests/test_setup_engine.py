@@ -34,3 +34,28 @@ class SetupIntegrityTests(unittest.TestCase):
             verify_file(self.path, self.expected)
         self.path.write_bytes(self.lf)
         verify_file(self.path, self.expected)
+
+
+class ToolDiscoveryTests(unittest.TestCase):
+    def test_missing_cmake_and_git_have_actionable_errors(self):
+        from unittest.mock import patch
+        from setup_engine import find_cmake, require_git
+
+        with patch("setup_engine.shutil.which", return_value=None):
+            with self.assertRaisesRegex(RuntimeError, "CMake executable not found"):
+                find_cmake("missing-custom-cmake")
+            with self.assertRaisesRegex(RuntimeError, "Git was not found"):
+                require_git()
+
+    def test_default_windows_cmake_can_be_found_without_path(self):
+        from unittest.mock import patch
+        from setup_engine import find_cmake
+
+        with TemporaryDirectory() as work:
+            cmake = Path(work) / "CMake" / "bin" / "cmake.exe"
+            cmake.parent.mkdir(parents=True)
+            cmake.touch()
+            with (patch("setup_engine.shutil.which", return_value=None),
+                  patch("setup_engine.sys.platform", "win32"),
+                  patch.dict("setup_engine.os.environ", {"ProgramFiles": work})):
+                self.assertEqual(find_cmake("cmake"), str(cmake))
