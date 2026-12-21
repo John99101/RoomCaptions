@@ -62,3 +62,32 @@ accents and dialect results separate.
 - Not verified: simultaneous or fast turn-taking with real voices, a 10-minute
   four-person room, 90% correct names, a regular Windows mic unplug, or a
   physical QR scan over a trusted private LAN. Run the README room checklist.
+
+## Reader connection and Android pilot
+
+Use non-sensitive test audio. The private hotspot, private Tailscale, and guest
+HTTPS modes are separate opt-ins. The trusted local HTTPS path remains
+available. No provider account or networking service is required for the
+Python tests.
+
+1. With no reader flags, start a room. Verify that reader invitations are not
+   available. Start the host with the intended mode and create two invites.
+2. On another device, join the first invite. Confirm live captions, readable
+   text size, no microphone prompt, and no controller actions.
+3. Revoke the first invite. Its reader should clear and stop; the second
+   invite should still work. Use a short expiry for the second and confirm it
+   also clears and stops. Repeat, ending the room instead of revoking.
+4. Test hotspot mode with a phone on that hotspot and mobile data off.
+   Confirm the unencrypted warning before accepting. A phone on a different
+   network should not be able to reach it.
+5. Test Tailscale with a phone on mobile data and authorized in the tailnet.
+   Disable Tailscale and verify the link isn't public. Test a guest HTTPS
+   invite on mobile data separately; if the host uses a browser access gate,
+   check it denies non-allowlisted users and use the browser, not the APK.
+6. On Android, copy an invite link to the app (you can scan the QR using the
+   phone camera first). Try connect, increase text size, disconnect and
+   reconnect, then revoke or end the room. When the connection is unavailable,
+   the app should clear captions instead of continuing to display stale text.
+
+Never include usable links, audio, caption text, or real participant names in
+a public issue or test artifact.

@@ -172,7 +172,7 @@ class ServerTests(unittest.TestCase):
 
     def test_room_invite_has_independent_scope_and_expires(self):
         from lan_reader import LanConfig
-        self.room.lan = LanConfig("192.168.10.2", 8766, "cert.pem", "key.pem")
+        self.room.reader_configs["tls"] = LanConfig("192.168.10.2", 8766, "cert.pem", "key.pem")
         key = self.start("de")
         status, invite = self.api("GET", "/api/invite", key=key)
         self.assertEqual(status, 200)
@@ -207,7 +207,7 @@ class ServerTests(unittest.TestCase):
 
     def test_manual_rename_changes_prior_lines_but_reader_key_cannot_edit(self):
         from lan_reader import LanConfig
-        self.room.lan = LanConfig("192.168.10.2", 8766, "cert.pem", "key.pem")
+        self.room.reader_configs["tls"] = LanConfig("192.168.10.2", 8766, "cert.pem", "key.pem")
         key = self.start()
         reader = self.api("GET", "/api/invite", key=key)[1]["url"].split("#")[1]
         with patch("speakers.embedding", return_value=(1,)*10):

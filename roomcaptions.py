@@ -3,6 +3,7 @@ import argparse
 from collections import OrderedDict, deque
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 import json
+import math
 import os
 from pathlib import Path
 import queue
@@ -19,6 +20,9 @@ CHUNK = 4000                    # 250 ms, signed 16-bit mono at 16 kHz
 STALE = 2.2                    # missing frames -> mic drop
 MAX_LINES = 160
 MAX_WINDOWS = 4
+MAX_INVITES = 24
+INVITE_MINUTES = 30
+MAX_INVITE_MINUTES = 120
 ENROLL_SECONDS = 24
 ENROLL_WINDOW = 8  # two seconds at four microphone frames per second
 ASSETS = {
@@ -83,10 +87,10 @@ class Room:
         self.pre = None
         self.quiet = self.serial = 0
         self.closed = False
-        self.lan = None
+        self.reader_configs = {}
+        self.invites = {}
         self.speakers = SpeakerTracker()
         self.manual_names = {}
-        self.reader_token = None
         self.enrollment = None
         self.enroll_audio = bytearray()
         self.enroll_features = []
@@ -99,7 +103,7 @@ class Room:
 
     def _clear(self):
         self.token = None
-        self.reader_token = None
+        self.invites.clear()
         self.speakers.clear()
         self.manual_names.clear()
         self._end_enrollment(None)
@@ -134,7 +138,8 @@ class Room:
                     warning=self.fault, lines=self._render_lines(),
                     mode=self.mode, german_accuracy=self.accuracy_decoder is not None,
                     profiles=self.speakers.profiles(), enrollment=self.enrollment,
-                    lan=self.lan is not None, language=self.lang)
+                    lan=bool(self.reader_configs), language=self.lang,
+                    reader_modes=self._reader_modes(), invites=self._invite_list())
 
     def _end_enrollment(self, status, message=""):
         self.enroll_audio.clear()
@@ -218,20 +223,71 @@ class Room:
                 raise ValueError("Unsupported room action.")
             return True
 
-    def invite(self, token):
-        with self.condition:
-            self._expire()
-            if self.lan is None or not token or token != self.token:
-                return None
-            if self.reader_token is None:
-                self.reader_token = secrets.token_urlsafe(27)
-            reader = self.reader_token
-            return dict(url=self.lan.reader_url(reader), svg=self.lan.qr_svg(reader))
+    def _reader_modes(self):
+        return [dict(id=mode, label=config.label) for mode, config in self.reader_configs.items()]
 
-    def reader_status(self, token):
+    def _prune_invites(self, now):
+        for key in [key for key, invite in self.invites.items() if invite["expires"] <= now]:
+            del self.invites[key]
+
+    def _invite_list(self):
+        now = self.clock()
+        self._prune_invites(now)
+        return [dict(id=item["id"], mode=item["mode"], expires_in=math.ceil(item["expires"] - now))
+                for item in self.invites.values()]
+
+    def invite_list(self, token):
         with self.condition:
             self._expire()
-            if not token or self.reader_token is None or token != self.reader_token:
+            if token and token == self.token:
+                return self._invite_list()
+            return None
+
+    def invite(self, token, mode=None, minutes=INVITE_MINUTES):
+        with self.condition:
+            self._expire()
+            if not token or token != self.token:
+                return None
+            configs = self.reader_configs
+            if not configs:
+                return None
+            if mode is None:
+                mode = next(iter(configs))
+            if not isinstance(mode, str) or mode not in configs:
+                raise ValueError("Choose an enabled reader mode.")
+            maximum = INVITE_MINUTES if mode == "guest" else MAX_INVITE_MINUTES
+            if type(minutes) is not int or not 1 <= minutes <= maximum:
+                raise ValueError(f"Invite duration must be from 1 to {maximum} minutes.")
+            now = self.clock()
+            self._prune_invites(now)
+            if len(self.invites) >= MAX_INVITES:
+                raise ValueError(f"Revoke an invitation before creating more than {MAX_INVITES}.")
+            reader = secrets.token_urlsafe(27)
+            invite_id = secrets.token_urlsafe(12)
+            self.invites[reader] = dict(id=invite_id, mode=mode, expires=now + minutes * 60)
+            config = configs[mode]
+        return dict(id=invite_id, mode=mode, expires_in=minutes * 60,
+                    url=config.reader_url(reader), svg=config.qr_svg(reader))
+
+    def revoke_invite(self, token, invite_id):
+        with self.condition:
+            self._expire()
+            if not token or token != self.token:
+                return False
+            if not isinstance(invite_id, str):
+                raise ValueError("Choose an invitation to revoke.")
+            for key, item in self.invites.items():
+                if invite_id == item["id"]:
+                    del self.invites[key]
+                    break
+            return True
+
+    def reader_status(self, token, mode=None):
+        with self.condition:
+            self._expire()
+            self._prune_invites(self.clock())
+            invite = self.invites.get(token)
+            if invite is None or (mode is not None and invite["mode"] != mode):
                 return dict(mic="off", warning="This room link is not active. Ask for a new link.", lines=[])
             return dict(mic=("paused" if self.enroll_started is not None else
                              ("live" if self.received else "starting")),
@@ -264,8 +320,8 @@ class Room:
             if token and token == self.token:
                 return self._status()
             return dict(mic="off", warning=self.fault, lines=[],
-                        german_accuracy=self.accuracy_decoder is not None, lan=self.lan is not None,
-                        profiles=[], enrollment=None)
+                        german_accuracy=self.accuracy_decoder is not None, lan=bool(self.reader_configs),
+                        profiles=[], enrollment=None, reader_modes=self._reader_modes(), invites=[])
 
     def push(self, token, frame):
         voiced = sum(sample * sample for (sample,) in struct.iter_unpack("<h", frame)) > CHUNK * 85**2
@@ -395,15 +451,23 @@ class Handler(BaseHTTPRequestHandler):
         return True
 
     def do_GET(self):
-        api = self.path in ("/api/status", "/api/invite")
+        api = self.path in ("/api/status", "/api/invite", "/api/invites")
         if not self.allowed(api):
             return
         if self.path == "/api/status":
             self.reply(self.server.room.status(self.headers.get("X-Room-Session")))
         elif self.path == "/api/invite":
-            invite = self.server.room.invite(self.headers.get("X-Room-Session"))
-            self.reply(invite or {"error": "LAN sharing needs a running room and trusted HTTPS."},
+            try:
+                invite = self.server.room.invite(self.headers.get("X-Room-Session"))
+            except ValueError as exc:
+                self.reply({"error": str(exc)}, 400)
+                return
+            self.reply(invite or {"error": "Sharing needs a running room and an enabled reader mode."},
                        200 if invite else 409)
+        elif self.path == "/api/invites":
+            invites = self.server.room.invite_list(self.headers.get("X-Room-Session"))
+            self.reply({"invites": invites} if invites is not None else {"error": "The room is no longer live."},
+                       200 if invites is not None else 409)
         elif self.path in ASSETS:
             filename, mime = ASSETS[self.path]
             self.reply((ROOT / "web" / filename).read_bytes(), mime=mime)
@@ -443,6 +507,24 @@ class Handler(BaseHTTPRequestHandler):
             frame = self.rfile.read(n)
             ok = len(frame) == n and room.push(key, frame)
             self.reply({"ok": True} if ok else room.status(key), 200 if ok else 409)
+        elif self.path in ("/api/invite", "/api/revoke-invite") and 2 <= n <= 512:
+            try:
+                payload = json.loads(self.rfile.read(n))
+                if not isinstance(payload, dict):
+                    raise ValueError("Invalid request.")
+            except (ValueError, UnicodeError):
+                self.reply({"error": "Invalid request."}, 400)
+                return
+            try:
+                if self.path == "/api/invite":
+                    result = room.invite(key, payload.get("mode"), payload.get("minutes", INVITE_MINUTES))
+                else:
+                    result = {"ok": True} if room.revoke_invite(key, payload.get("id")) else None
+            except ValueError as exc:
+                self.reply({"error": str(exc)}, 400)
+                return
+            self.reply(result or {"error": "Sharing needs a running room and an enabled reader mode."},
+                       200 if result else 409)
         elif ((self.path in ("/api/enroll", "/api/rename", "/api/delete-profile") and 2 <= n <= 512)
               or (self.path == "/api/cancel-enrollment" and n == 0)):
             try:
@@ -467,27 +549,37 @@ class Handler(BaseHTTPRequestHandler):
 
 
 class ReaderHandler(Handler):
-    """Separate HTTPS origin with no microphone, enrollment or host actions."""
+    """Read-only origin with no microphone, enrollment or host actions."""
 
-    def allowed(self, api):
-        origin = self.headers.get("Origin")
-        if (not self.server.config.accepts_host(self.headers.get("Host"))
-                or (origin and origin != self.server.config.origin)
-                or (api and self.headers.get("X-RoomCaptions") != "1")):
+    def allowed(self, web_api):
+        hosts = self.headers.get_all("Host", [])
+        origins = self.headers.get_all("Origin", [])
+        if (len(hosts) != 1 or not self.server.config.accepts_host(hosts[0])
+                or (origins and origins != [self.server.config.origin])
+                or (web_api and self.headers.get_all("X-RoomCaptions", []) != ["1"])):
             self.reply({"error": "Access denied."}, 403)
             return False
         return True
 
     def do_GET(self):
-        api = self.path == "/api/status"
-        if not self.allowed(api):
+        web_api = self.path == "/api/status"
+        native_api = self.path == "/api/reader/status"
+        if not self.allowed(web_api):
             return
-        if api:
-            state = self.server.room.reader_status(self.headers.get("X-Room-Session"))
+        if web_api or native_api:
+            header = "Authorization" if native_api else "X-Room-Session"
+            values = self.headers.get_all(header, [])
+            token = None
+            if len(values) == 1:
+                if native_api and values[0].startswith("Bearer "):
+                    token = values[0][7:]
+                elif web_api:
+                    token = values[0]
+            state = self.server.room.reader_status(token, self.server.config.mode)
             self.reply(state, 410 if state["warning"] else 200)
         else:
             path = "/" if self.path == "/read" else self.path
-            if (self.path == "/read" or self.path != "/") and path in ASSETS:
+            if self.path != "/" and path in ASSETS and path != "/mic.js":
                 file, mime = ASSETS[path]
                 self.reply((ROOT / "web" / file).read_bytes(), mime=mime)
             else:
@@ -524,7 +616,7 @@ class LanServer(ThreadingHTTPServer):
         wrapped = None
         try:
             request.settimeout(4)
-            wrapped = self.context.wrap_socket(request, server_side=True)
+            wrapped = self.context.wrap_socket(request, server_side=True) if self.context else request
             self.finish_request(wrapped, client_address)
         except OSError:
             pass
@@ -542,10 +634,34 @@ def main():
     parser.add_argument("--lan-port", type=int, default=8766)
     parser.add_argument("--lan-cert", help="trusted LAN certificate chain PEM")
     parser.add_argument("--lan-key", help="matching private key PEM, never committed")
+    parser.add_argument("--hotspot-host", help="explicit private IPv4 for an UNENCRYPTED, read-only hotspot listener")
+    parser.add_argument("--hotspot-port", type=int, default=8767)
+    parser.add_argument("--tailscale-origin", help="external HTTPS Tailscale Serve origin; serves only through its loopback upstream")
+    parser.add_argument("--tailscale-port", type=int, default=8768, help="loopback upstream port for Tailscale Serve")
+    parser.add_argument("--guest-origin", help="external guest HTTPS origin; serves only through its loopback upstream")
+    parser.add_argument("--guest-port", type=int, default=8769, help="loopback upstream port for a guest HTTPS proxy")
+    parser.add_argument("--allow-guest-link", action="store_true", help="enable short-lived guest bearer links; the HTTPS proxy handles caption traffic")
     args = parser.parse_args()
     if any((args.lan_host, args.lan_cert, args.lan_key)) and not all((args.lan_host, args.lan_cert, args.lan_key)):
         parser.error("LAN sharing requires --lan-host, --lan-cert and --lan-key together.")
+    if bool(args.guest_origin) != args.allow_guest_link:
+        parser.error("Remote guest sharing requires --guest-origin and explicit --allow-guest-link together.")
     from setup_engine import verify_accuracy_model, verify_engine, verify_qr_source
+    configs = []
+    try:
+        if any((args.lan_host, args.hotspot_host, args.tailscale_origin, args.guest_origin)):
+            verify_qr_source()
+            from lan_reader import HotspotConfig, LanConfig, ProxyConfig
+            if args.lan_host:
+                configs.append(LanConfig(args.lan_host, args.lan_port, args.lan_cert, args.lan_key))
+            if args.hotspot_host:
+                configs.append(HotspotConfig(args.hotspot_host, args.hotspot_port))
+            if args.tailscale_origin:
+                configs.append(ProxyConfig("tailscale", args.tailscale_origin, args.tailscale_port))
+            if args.guest_origin:
+                configs.append(ProxyConfig("guest", args.guest_origin, args.guest_port))
+    except (OSError, RuntimeError, ValueError) as exc:
+        parser.error(str(exc))
     fast = accuracy = None
     try:
         engine, model = verify_engine()
@@ -562,16 +678,23 @@ def main():
             print("For German Accuracy run setup_engine.py --download-german-accuracy first.", flush=True)
         parser.exit(1, f"RoomCaptions could not start: {exc or 'engine load timed out'}.\n"
                        "Run setup_engine.py before starting the server.\n")
-    lan = None
+    readers = []
     try:
-        if args.lan_host:
-            verify_qr_source()
-            from lan_reader import LanConfig
-            config = LanConfig(args.lan_host, args.lan_port, args.lan_cert, args.lan_key)
-            lan = LanServer(config, room)
-            room.lan = config
-            threading.Thread(target=lan.serve_forever, daemon=True).start()
-            print(f"Read-only LAN captions enabled at {config.origin}. Create the invite in the app.", flush=True)
+        room.reader_configs = {config.mode: config for config in configs}
+        for config in configs:
+            listener = LanServer(config, room)
+            try:
+                threading.Thread(target=listener.serve_forever, daemon=True).start()
+            except Exception:
+                listener.server_close()
+                raise
+            readers.append(listener)
+            if config.mode in ("tailscale", "guest"):
+                print(f"{config.label} upstream: http://{config.host}:{config.port} for {config.origin}.", flush=True)
+            elif config.mode == "hotspot":
+                print(f"UNENCRYPTED read-only hotspot captions enabled at {config.origin}. Private hotspot only.", flush=True)
+            else:
+                print(f"Read-only LAN captions enabled at {config.origin}. Create the invite in the app.", flush=True)
         with LocalServer(args.port, room) as server:
             print(f"Open http://{server.host}/ on this computer. Ctrl+C to stop.", flush=True)
             server.serve_forever()
@@ -580,9 +703,9 @@ def main():
     except (OSError, RuntimeError, ValueError) as exc:
         parser.exit(1, f"RoomCaptions listener unavailable: {exc}\n")
     finally:
-        if lan is not None:
-            lan.shutdown()
-            lan.server_close()
+        for listener in readers:
+            listener.shutdown()
+            listener.server_close()
         room.close()
 
 

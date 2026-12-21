@@ -1,7 +1,7 @@
 # RoomCaptions
 
 **Local German and English live captions, experimental speaker labels, and optional phone readers.**
-No account, cloud speech service or audio recordings. One laptop works on its own; optional phones can read over the local network. Signal
+No account, cloud speech service or audio recordings. One laptop works on its own; phones can read locally or through an opt-in remote reader. Signal
 processing runs on the same computer in a dedicated local Whisper process.
 
 ## Linux: portable build
@@ -45,10 +45,10 @@ python roomcaptions.py
 On Windows use `py -3` if `python` is unavailable; on Linux use `python3` if
 needed. Setup downloads pinned source and about 190 MB of model weights,
 checks their licenses and integrity, then compiles the CPU decoder.
-**Runtime is offline**. Open **http://127.0.0.1:8765/** on the same laptop.
+**Microphone capture and transcription run locally**. Open **http://127.0.0.1:8765/** on the same laptop.
 If that port is in use, pass `--port 8766` to the server and use that port.
 The controller binds only to IPv4 loopback. Phone joining is off by default and
-uses a separate HTTPS reader listener when configured.
+uses separate read-only listeners when configured.
 
 Choose **English** or **Deutsch** before starting. Tell everyone that live
 captions will be on, then click **Start room** and allow microphone access.
@@ -121,29 +121,104 @@ have each participant repeat the phrase rather than enabling recordings.
   name suggestions. Manual labels are separate. Ending the room discards
   all profiles, names, labels and captions.
 
-## Join on a phone over trusted HTTPS
+## Join on a phone: private Wi-Fi or remote
 
-By default RoomCaptions stays on the laptop. For phone readers, have your
-network administrator provide a certificate chain and matching private key
-for the laptop's **private IPv4 address**. The certificate needs that address
-as an IP Subject Alternative Name, and the phone must trust the chain.
-Do not bypass certificate warnings, commit the key, or port-forward this port.
+The laptop always runs Whisper and handles the microphone and temporary
+voice profiles. Reader modes are **off by default**. When enabled they
+share live caption text and displayed speaker labels with invite holders,
+not audio or voice fingerprints. Tell participants before sharing captions
+outside the room. Keep the controller at `http://127.0.0.1:8765/` **on the laptop**.
+Never proxy or port-forward its port.
 
-Example (replace the address and PEM paths):
+Start a room, expand **Invite a reader**, choose a connection and expiry, then
+create a QR or copy the link. Links can be forwarded, so share them privately
+and use **Revoke** when a reader leaves. Changing the expiry selector affects
+new invites only. Ending the room or losing the microphone invalidates all
+invites. A revoked link cannot retract text someone has already seen.
+
+### Private hotspot, no certificate
+
+Put the laptop and phones on a private Wi-Fi network or hotspot you control.
+Make sure devices can reach one another and use the laptop's actual private
+IPv4 address on that network. No internet is needed once the speech model is
+installed:
+
+```powershell
+python roomcaptions.py --hotspot-host 192.168.1.23 --hotspot-port 8767
+```
+
+Open the host controls as usual and choose the hotspot option. This mode is
+**unencrypted**: the invite and captions can be observed on the network.
+Use it for private testing only, not public Wi-Fi or sensitive conversations.
+Restrict the Windows firewall rule to the private subnet and chosen port;
+do not allow it through the public profile or forward it on your router.
+
+### Join on a phone over trusted HTTPS
+
+For encrypted local-only use, have your network administrator provide a
+certificate chain and matching private key for the laptop's private IPv4 address.
+The certificate needs that address as an IP Subject Alternative Name, and the
+phone must trust the chain. Do not bypass warnings, commit the key, or
+port-forward this port.
 
 ```powershell
 python roomcaptions.py --lan-host 192.168.1.23 --lan-port 8766 --lan-cert "C:\certs\room-chain.pem" --lan-key "C:\certs\room-key.pem"
 ```
 
-Add `--german-accuracy` if you also want the larger German model. If the
-host firewall blocks the reader, allow only the chosen HTTPS port from the
-trusted private LAN. **Start and control the room at**
-`http://127.0.0.1:8765/` **on the laptop**. Start the microphone, expand
-**Invite a reader on the local network**, and show the QR code. Phones on the
-same private network scan the QR code to open the read-only caption page.
-Reader links do not grant microphone or enrollment controls, and expire
-automatically when the host ends the room or the mic drops. Share a link
-only with intended readers.
+### Private remote readers via Tailscale Serve
+
+Install and configure Tailscale separately on the host and grant readers access
+to the host in your tailnet. Enable HTTPS for Serve. Use the actual machine name
+and tailnet name from [Tailscale Serve](https://tailscale.com/docs/features/tailscale-serve),
+not the example below. Do **not** use Funnel. Run the two commands in separate
+terminals on the laptop:
+
+```powershell
+python roomcaptions.py --tailscale-origin https://your-laptop.your-tailnet.ts.net --tailscale-port 8768
+```
+
+```powershell
+tailscale serve 8768
+```
+
+Invite readers using the Tailscale connection option. Tailscale handles HTTPS;
+RoomCaptions exposes only its read-only upstream on loopback. Stop Serve when
+finished. No Tailscale software is bundled or installed by RoomCaptions.
+
+### Remote guests via an HTTPS tunnel
+
+Use a dedicated HTTPS hostname on a named tunnel. For example, follow the
+[Cloudflare Tunnel setup guide](https://developers.cloudflare.com/tunnel/get-started/)
+and map `captions.example.com` to **only** `http://127.0.0.1:8769` on the laptop.
+Replace the example hostname in both the tunnel and RoomCaptions configuration:
+
+```powershell
+python roomcaptions.py --guest-origin https://captions.example.com --guest-port 8769 --allow-guest-link
+```
+
+Keep the configured hostname in the upstream `Host` header and preserve
+`Origin` and reader authentication headers. Disable caching for this hostname,
+including `/api/*`, and do not configure logging of captions, response bodies
+or authentication headers. Prefer an identity allowlist (for example
+Cloudflare Access) for browser guests, plus a short RoomCaptions invite.
+If an identity gate redirects to sign-in, have readers complete sign-in in
+their browser, then reopen the original full invite. Browser sessions do not
+transfer to the native Android viewer. Without an identity gate, **anyone holding a valid invite**
+can read until it expires or you revoke it. The tunnel provider handles
+caption traffic. This is not the offline mode. Disable the tunnel after use.
+RoomCaptions doesn't install, configure, or manage an external provider.
+
+You can combine listener flags with distinct ports and add `--german-accuracy`
+if you already installed the larger local model. Always use trusted HTTPS
+for remote readers. Do not open firewall ports for the two loopback upstreams.
+
+### Android viewer
+
+The Android app is a separate, read-only caption viewer. Start the room on
+the laptop and use the **same invite link** as the browser. The app does not
+turn the phone into a microphone. A guest site that requires browser sign-in
+should be opened in the phone's browser instead. See [the Android build
+instructions](android/README.md) for installing a test build.
 
 ## Your room test
 

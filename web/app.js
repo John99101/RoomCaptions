@@ -8,19 +8,34 @@ let accuracyAvailable = false;
 const reader = location.pathname === "/read";
 let readerKey = reader ? location.hash.slice(1) : null;
 if (reader && location.hash) history.replaceState(null, "", "/read");
+const privateIPv4 = value => {
+  if (!/^\d{1,3}(\.\d{1,3}){3}$/.test(value)) return false;
+  const [a,b,...rest] = value.split(".").map(Number);
+  return [a,b,...rest].every(n => n <= 255) &&
+    (a === 10 || (a === 172 && b >= 16 && b <= 31) || (a === 192 && b === 168));
+};
+const hotspotReader = reader && location.protocol === "http:" && privateIPv4(location.hostname);
 if (reader) {
   document.querySelectorAll("[data-controller]").forEach(el => { el.hidden = true; });
-  $("subtitle").textContent = "Local network · reader";
-  $("privacy-note").textContent = "Read-only. This page does not use your microphone.";
+  $("subtitle").textContent = "Read-only captions";
+  $("privacy-note").textContent = hotspotReader
+    ? "Unencrypted connection. Only continue on a private hotspot you trust. This page does not use your microphone."
+    : "Read-only. This page does not use your microphone.";
   $("empty").textContent = "Waiting for live captions.";
   status("Connecting");
-  if (location.protocol !== "https:" || !/^[A-Za-z0-9_-]{16,128}$/.test(readerKey)) {
+  if (!(location.protocol === "https:" || hotspotReader) || !/^[A-Za-z0-9_-]{32,128}$/.test(readerKey || "")) {
     readerKey = null;
     status("Not connected");
-    warning("A valid HTTPS room invite is required. Ask the host for a new link.");
+    warning("A valid room invite is required. Ask the host for a new link.");
+  }
+  if (readerKey && hotspotReader && !window.confirm("This hotspot link is not encrypted. Continue only on a private network you trust.")) {
+    readerKey = null;
+    status("Not connected");
+    warning("Unencrypted hotspot connection declined.");
   }
 }
-let qrObject = null, renameId = null, profileSnapshot = "", enrollmentRecording = false;
+let qrObject = null, shownInvite = null, shownInviteSeen = false, inviteModes = "", inviteList = "";
+let renameId = null, profileSnapshot = "", enrollmentRecording = false;
 const post = (path, body) => api(path, {method:"POST", body:body ? JSON.stringify(body) : undefined});
 
 function colorFor(id) {
@@ -32,15 +47,73 @@ function colorFor(id) {
 function clearInvite() {
   if (qrObject) URL.revokeObjectURL(qrObject);
   qrObject = null;
+  shownInvite = null;
+  shownInviteSeen = false;
   $("invite-qr").removeAttribute("src");
   $("invite-url").removeAttribute("href");
   $("invite-data").hidden = true;
 }
 
+function invitePrivacy() {
+  const hints = {
+    tls:"Same network, using a certificate readers already trust.",
+    hotspot:"Unencrypted. Use only on a private hotspot you control, never on public Wi-Fi.",
+    tailscale:"Only invite readers with access to your private Tailscale network.",
+    guest:"This link grants access to whoever holds it, subject to your provider's access rules. The HTTPS tunnel provider can handle caption text.",
+  };
+  const mode = $("invite-mode").value, duration = $("invite-minutes");
+  for (const option of duration.options) option.disabled = mode === "guest" && Number(option.value) > 30;
+  if (duration.selectedOptions[0]?.disabled) duration.value = "30";
+  $("invite-privacy").textContent = hints[mode] || "";
+}
+$("invite-mode").addEventListener("change", invitePrivacy);
+function renderInvites(current) {
+  const modes = current.reader_modes || [];
+  const snapshot = JSON.stringify(modes);
+  $("invite-tools").hidden = !modes.length;
+  if (!modes.length) clearInvite();
+  if (snapshot !== inviteModes) {
+    inviteModes = snapshot;
+    const select = $("invite-mode"), previous = select.value;
+    select.replaceChildren(...modes.map(mode => new Option(mode.label, mode.id)));
+    if (modes.some(mode => mode.id === previous)) select.value = previous;
+    invitePrivacy();
+  }
+  const invites = current.invites || [];
+  const displayed = invites.map(i => [i.id, i.mode, Math.ceil(i.expires_in / 60)]);
+  const listSnapshot = JSON.stringify(displayed);
+  if (shownInvite) {
+    if (invites.some(i => i.id === shownInvite)) shownInviteSeen = true;
+    else if (shownInviteSeen) clearInvite();
+  }
+  if (inviteList === listSnapshot) return;
+  inviteList = listSnapshot;
+  const list = $("invite-list");
+  list.replaceChildren();
+  displayed.forEach(([id, mode, minutes], index) => {
+    const row = document.createElement("li"), revoke = document.createElement("button");
+    const label = modes.find(item => item.id === mode)?.label || "Reader";
+    revoke.type = "button";
+    revoke.textContent = "Revoke";
+    revoke.setAttribute("aria-label", `Revoke ${label} invite ${index + 1}`);
+    revoke.addEventListener("click", async () => {
+      const owner = room;
+      if (!owner) return;
+      try {
+        await post("revoke-invite", {id});
+        if (room !== owner) return;
+        if (shownInvite === id) clearInvite();
+        $("tool-status").textContent = "Invite revoked.";
+      } catch (err) { if (room === owner) $("tool-status").textContent = err.message; }
+    });
+    row.append(document.createTextNode(`${label}: ~${Math.max(1, minutes)} min left `), revoke);
+    list.append(row);
+  });
+}
+
 function renderTools(current) {
   $("room-tools").hidden = false;
-  $("invite-tools").hidden = current.lan !== true;
-  if (current.lan !== true) clearInvite();
+  renderInvites(current);
   const e = current.enrollment;
   enrollmentRecording = e?.status === "recording";
   const enrollmentText = enrollmentRecording
@@ -87,12 +160,15 @@ $("invite").addEventListener("click", async () => {
   const owner = room;
   if (!owner) return;
   try {
-    const data = await api("invite");
+    const mode = $("invite-mode").value;
+    if (!mode) return;
+    const data = await post("invite", {mode,minutes:Number($("invite-minutes").value)});
     if (room !== owner) return;
     const url = new URL(data.url);
-    if (url.protocol !== "https:" || url.pathname !== "/read" || url.username || url.password ||
-        url.search || !/^#[A-Za-z0-9_-]{16,128}$/.test(url.hash)) throw new Error("The room returned an invalid reader invite.");
+    if (!(url.protocol === "https:" || (mode === "hotspot" && url.protocol === "http:" && privateIPv4(url.hostname))) ||
+        url.pathname !== "/read" || url.username || url.password || url.search || !/^#[A-Za-z0-9_-]{32,128}$/.test(url.hash)) throw new Error("The room returned an invalid reader invite.");
     clearInvite();
+    shownInvite = data.id;
     qrObject = URL.createObjectURL(new Blob([data.svg], {type:"image/svg+xml"}));
     $("invite-qr").src = qrObject;
     $("invite-url").href = url.href;
@@ -133,7 +209,7 @@ async function api(path, {method = "GET", body, key = room, keepalive = false} =
   const headers = {"X-RoomCaptions": "1"};
   if (key) headers["X-Room-Session"] = key;
   const response = await fetch("/api/" + path, {method, headers, body, keepalive,
-    cache:"no-store", signal:AbortSignal.timeout(1400)});
+    cache:"no-store", redirect:"error", signal:AbortSignal.timeout(reader ? 2200 : 1400)});
   const data = await response.json().catch(() => ({}));
   if (!response.ok) throw Object.assign(new Error(data.error || data.warning || "The room is no longer live."), {status:response.status});
   return data;
@@ -375,7 +451,10 @@ async function poll() {
           readerKey = null;
           if (wake) void wake.release().catch(() => {});
           warning("This reader invite ended. Ask the host for a new link.");
-        } else warning("Connection lost. Trying to reconnect to the room.");
+        } else {
+          if (wake) void wake.release().catch(() => {});
+          warning("Connection lost. Trying to reconnect to the room.");
+        }
       }
     }
     if (readerKey) setTimeout(poll, 350);

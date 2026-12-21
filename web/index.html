@@ -53,10 +53,14 @@
         <ul id="profiles" aria-label="Voice profiles in this room"></ul>
       </details>
       <details id="invite-tools" hidden>
-        <summary>Invite a reader on the local network</summary>
-        <p>Readers can see captions but cannot control the microphone. Share this invite only with people in the room.</p>
-        <button id="invite" type="button">Show QR code and link</button>
-        <div id="invite-data" hidden><img id="invite-qr" width="240" height="240" alt="QR code for the read-only caption link"><p><a id="invite-url">Open read-only captions</a></p><button id="invite-copy" type="button">Copy invite link</button></div>
+        <summary>Invite a reader</summary>
+        <p>Readers see live caption text only. Share each invite privately. You can revoke it before it expires.</p>
+        <label>Connection <select id="invite-mode"></select></label>
+        <label>Expires in <select id="invite-minutes"><option value="5">5 minutes</option><option value="15">15 minutes</option><option value="30" selected>30 minutes</option><option value="60">1 hour</option></select></label>
+        <p id="invite-privacy" class="note"></p>
+        <button id="invite" type="button">Create QR code and link</button>
+        <div id="invite-data" hidden><img id="invite-qr" width="240" height="240" alt="QR code for the read-only caption link"><p><a id="invite-url" target="_blank" rel="noopener noreferrer">Open read-only captions</a></p><button id="invite-copy" type="button">Copy invite link</button></div>
+        <ul id="invite-list" aria-label="Active reader invites"></ul>
       </details>
       <p id="tool-status" role="status"></p>
     </section>
